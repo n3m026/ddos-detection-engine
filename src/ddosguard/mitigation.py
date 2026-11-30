@@ -9,14 +9,10 @@ Safety rules, applied before any mode acts:
 3. Every block expires after ttl_s. nftables also gets a kernel-side element timeout,
    so blocks expire even if this process dies.
 
-nftables mode runs `nft` with an argument list (shell=False). It expects this ruleset,
-created once by the operator or the M5 container:
-    nft add table inet ddosguard
-    nft add set inet ddosguard blocklist_v4 '{ type ipv4_addr; flags timeout; }'
-    nft add set inet ddosguard blocklist_v6 '{ type ipv6_addr; flags timeout; }'
-    nft add chain inet ddosguard input '{ type filter hook input priority -10; }'
-    nft add rule inet ddosguard input ip saddr @blocklist_v4 drop
-    nft add rule inet ddosguard input ip6 saddr @blocklist_v6 drop
+nftables mode runs `nft` with an argument list (shell=False). It expects the ruleset from
+nft_setup_argv(): table inet ddosguard, timeout-capable sets blocklist_v4/blocklist_v6, and an
+input-hook chain that drops their source addresses. The container entrypoint
+(ddosguard.serve) creates it when DDOSGUARD_MITIGATION_MODE=nftables.
 """
 
 from __future__ import annotations
@@ -40,6 +36,20 @@ MODES = ("dry-run", "nftables", "webhook")
 PROTECTED_DEFAULT = ("127.0.0.0/8", "::1/128", "0.0.0.0/8", "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "ff00::/8")
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def nft_setup_argv(table: str = "ddosguard") -> list[list[str]]:
+    """Idempotent ruleset commands: re-running flushes the chain instead of duplicating rules."""
+    base = ["nft", "add"]
+    return [
+        [*base, "table", "inet", table],
+        [*base, "set", "inet", table, "blocklist_v4", "{", "type", "ipv4_addr", ";", "flags", "timeout", ";", "}"],
+        [*base, "set", "inet", table, "blocklist_v6", "{", "type", "ipv6_addr", ";", "flags", "timeout", ";", "}"],
+        [*base, "chain", "inet", table, "input", "{", "type", "filter", "hook", "input", "priority", "filter", ";", "}"],
+        ["nft", "flush", "chain", "inet", table, "input"],
+        [*base, "rule", "inet", table, "input", "ip", "saddr", "@blocklist_v4", "drop"],
+        [*base, "rule", "inet", table, "input", "ip6", "saddr", "@blocklist_v6", "drop"],
+    ]
 
 
 @dataclass(frozen=True)
