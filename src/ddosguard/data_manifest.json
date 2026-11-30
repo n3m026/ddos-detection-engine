@@ -1,0 +1,24 @@
+{
+  "dataset": "CIC-DDoS2019, dhoogla Kaggle parquet release (CICFlowMeter features, cleaned)",
+  "kaggle_slug": "dhoogla/cicddos2019",
+  "note": "File-name suffixes in this release do not match CIC day naming: *-training files are CIC capture day 03-11, *-testing files are day 01-12. ddosguard.data checks this from the labels on every load.",
+  "files": {
+    "LDAP-training.parquet": {"day": "03-11", "sha256": "46d83c573763106ddd12c12fcc62d0d0969a681afd8ea77c8db7ad7c118f7939", "rows": 6715},
+    "MSSQL-training.parquet": {"day": "03-11", "sha256": "8a914264139819944b8a9e6cb0629a00d49d7bfe84c8bfd944473d236e072dda", "rows": 10974},
+    "NetBIOS-training.parquet": {"day": "03-11", "sha256": "4ae45526273c75b2e952aacb4c6697ecf8d28ec48253585643c371d87ed15b4e", "rows": 1631},
+    "Portmap-training.parquet": {"day": "03-11", "sha256": "c6752b53a3fe76c05f5e50187b4903142ad3ef400a347dc82eed8be8b7dacc0c", "rows": 5105},
+    "Syn-training.parquet": {"day": "03-11", "sha256": "7423ec55f42ee81fd60d2e8596bed4eb6a9be6c7ce0f107934f45b27ca68e5e6", "rows": 70336},
+    "UDP-training.parquet": {"day": "03-11", "sha256": "4ca5ff30e4a5ae6dd1ef850fc5c3a36e7640d3fc8b63ed33c71f89209dbc5034", "rows": 17770},
+    "UDPLag-training.parquet": {"day": "03-11", "sha256": "4cfc02ae5b654b8d840102a9827300c2f1deaa4162f799a765c65c029aa35cc9", "rows": 12639},
+    "DNS-testing.parquet": {"day": "01-12", "sha256": "a7083f6802cf25450b0552f24fce48a2d7083f67ad02db590b75ffeb45b2e668", "rows": 6703},
+    "LDAP-testing.parquet": {"day": "01-12", "sha256": "166026caa6df805d4cdfb5398d49f9a2d1b166d4f1a730410a27ae197d78ac5a", "rows": 2831},
+    "MSSQL-testing.parquet": {"day": "01-12", "sha256": "e957fa4e0018b5e4f5c5bca384bd39b5d7a5e3fa1f75bf5a811f31b90c60b0cb", "rows": 8083},
+    "NTP-testing.parquet": {"day": "01-12", "sha256": "dfc492a5b8529197f1b0af95974d2ff44b3ff28c54b5f2387617ff96d1d6e933", "rows": 134674},
+    "NetBIOS-testing.parquet": {"day": "01-12", "sha256": "f4025dfb9b536e66bb61e9f0dbea704bd3be97861cbf77da23f217f54f61a56e", "rows": 2225},
+    "SNMP-testing.parquet": {"day": "01-12", "sha256": "db2d02107eeaff243b1855d95866bae413926f131078f18f172910b061b9e0b4", "rows": 4018},
+    "Syn-testing.parquet": {"day": "01-12", "sha256": "5b45d05031abfdb01a24c01d5cd8b02865cf0955ecc27ef8b994543ced8a543d", "rows": 907},
+    "TFTP-testing.parquet": {"day": "01-12", "sha256": "5395c8c41625bd622bfbb9fa19e024894088964e4390108ae233a27ccb3720c8", "rows": 121833},
+    "UDP-testing.parquet": {"day": "01-12", "sha256": "41e9c1c677d117f0622443b360c804cacf006e9a22f73b733e44bf9401db654b", "rows": 12462},
+    "UDPLag-testing.parquet": {"day": "01-12", "sha256": "704b9f1969f00d7bb4200ae27966a22a19958c26a8a2fd5992975db08551fd08", "rows": 12465}
+  }
+}
