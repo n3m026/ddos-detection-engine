@@ -1,0 +1,141 @@
+{
+  "attack_flows": 78743,
+  "benign_fpr_untransformed": 0.0167,
+  "results": [
+    {
+      "transform": "pad 0 B",
+      "attacker_bytes_x": 1.0,
+      "attacker_packet_rate_x": 1.0,
+      "recall": {
+        "all_attacks": 0.707,
+        "LDAP": 0.9984,
+        "MSSQL": 0.9994,
+        "NetBIOS": 1.0,
+        "Portmap": 0.9343,
+        "Syn": 0.5288,
+        "UDP": 0.9999,
+        "UDPLag": 0.9273
+      }
+    },
+    {
+      "transform": "pad 100 B",
+      "attacker_bytes_x": 2.32,
+      "attacker_packet_rate_x": 1.0,
+      "recall": {
+        "all_attacks": 0.427,
+        "LDAP": 0.9984,
+        "MSSQL": 0.9995,
+        "NetBIOS": 0.9969,
+        "Portmap": 0.8307,
+        "Syn": 0.0789,
+        "UDP": 0.9998,
+        "UDPLag": 0.8909
+      }
+    },
+    {
+      "transform": "pad 250 B",
+      "attacker_bytes_x": 4.29,
+      "attacker_packet_rate_x": 1.0,
+      "recall": {
+        "all_attacks": 0.4313,
+        "LDAP": 0.9984,
+        "MSSQL": 0.9995,
+        "NetBIOS": 0.9969,
+        "Portmap": 0.8248,
+        "Syn": 0.0859,
+        "UDP": 0.9998,
+        "UDPLag": 0.8909
+      }
+    },
+    {
+      "transform": "pad 500 B",
+      "attacker_bytes_x": 7.58,
+      "attacker_packet_rate_x": 1.0,
+      "recall": {
+        "all_attacks": 0.5112,
+        "LDAP": 0.9995,
+        "MSSQL": 0.9996,
+        "NetBIOS": 0.9969,
+        "Portmap": 0.8307,
+        "Syn": 0.2146,
+        "UDP": 0.9998,
+        "UDPLag": 0.8909
+      }
+    },
+    {
+      "transform": "pad 1000 B",
+      "attacker_bytes_x": 14.12,
+      "attacker_packet_rate_x": 1.0,
+      "recall": {
+        "all_attacks": 0.4999,
+        "LDAP": 0.9995,
+        "MSSQL": 0.9996,
+        "NetBIOS": 0.9969,
+        "Portmap": 0.8204,
+        "Syn": 0.1965,
+        "UDP": 0.9999,
+        "UDPLag": 0.8727
+      }
+    },
+    {
+      "transform": "slow x2",
+      "attacker_bytes_x": 1.0,
+      "attacker_packet_rate_x": 0.5,
+      "recall": {
+        "all_attacks": 0.5728,
+        "LDAP": 0.9984,
+        "MSSQL": 0.9994,
+        "NetBIOS": 0.9984,
+        "Portmap": 0.8715,
+        "Syn": 0.3133,
+        "UDP": 0.9999,
+        "UDPLag": 0.9636
+      }
+    },
+    {
+      "transform": "slow x10",
+      "attacker_bytes_x": 1.0,
+      "attacker_packet_rate_x": 0.1,
+      "recall": {
+        "all_attacks": 0.4738,
+        "LDAP": 0.9958,
+        "MSSQL": 0.9994,
+        "NetBIOS": 0.9922,
+        "Portmap": 0.8131,
+        "Syn": 0.1548,
+        "UDP": 0.9998,
+        "UDPLag": 0.8727
+      }
+    },
+    {
+      "transform": "slow x100",
+      "attacker_bytes_x": 1.0,
+      "attacker_packet_rate_x": 0.01,
+      "recall": {
+        "all_attacks": 0.477,
+        "LDAP": 0.9958,
+        "MSSQL": 0.9995,
+        "NetBIOS": 0.9503,
+        "Portmap": 0.6934,
+        "Syn": 0.162,
+        "UDP": 0.9999,
+        "UDPLag": 0.9273
+      }
+    },
+    {
+      "transform": "slow x1000",
+      "attacker_bytes_x": 1.0,
+      "attacker_packet_rate_x": 0.001,
+      "recall": {
+        "all_attacks": 0.4658,
+        "LDAP": 0.9953,
+        "MSSQL": 0.9995,
+        "NetBIOS": 0.3991,
+        "Portmap": 0.2832,
+        "Syn": 0.1572,
+        "UDP": 0.9999,
+        "UDPLag": 0.8727
+      }
+    }
+  ]
+}
