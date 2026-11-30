@@ -38,12 +38,11 @@ needs_model = pytest.mark.skipif(not _trained(), reason="no trained artifacts (p
 
 @pytest.fixture(scope="module")
 def flows():
-    from ddosguard.data import load_day
+    # Committed pcap, not the raw dataset, so these tests also run in CI.
     from ddosguard.features import model_matrix
+    from ddosguard.flows import flows_from_pcap
 
-    test = load_day("03-11")
-    rng = np.random.default_rng(0)
-    return model_matrix(test.iloc[rng.choice(len(test), 200, replace=False)])
+    return model_matrix(flows_from_pcap(Path(__file__).parent / "data" / "sample.pcap"))
 
 
 @needs_model
