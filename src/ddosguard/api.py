@@ -30,13 +30,15 @@ from typing import Annotated
 import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import APIKeyHeader
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, create_model, model_validator
 
 from ddosguard.audit import AuditLog
 from ddosguard.features import BASE_FEATURES
 from ddosguard.flows import flows_from_pcap
+from ddosguard.metrics import Metrics
 from ddosguard.mitigation import Mitigator
 from ddosguard.model import Detector
 from ddosguard.pipeline import DetectionPipeline, PipelineConfig
@@ -161,6 +163,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
                                        settings.protected_cidrs, settings.webhook_url)
     audit = AuditLog(settings.audit_db)
     pipeline = DetectionPipeline(detector, audit, mitigator, settings.pipeline)
+    metrics = Metrics(audit, mitigator)
     limiter = RateLimiter(settings.requests_per_minute)
     expected_key = settings.api_key.encode()
 
@@ -170,7 +173,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             while True:
                 await asyncio.sleep(5)
                 try:
-                    await asyncio.to_thread(pipeline.expire)
+                    metrics.expired.inc(len(await asyncio.to_thread(pipeline.expire)))
                 except Exception:  # keep the loop alive; the error is logged, not returned
                     log.exception("mitigation expiry failed")
         task = asyncio.create_task(expiry_loop())
@@ -179,7 +182,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         task.cancel()
 
     app = FastAPI(title="ddosguard", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.pipeline, app.state.audit = pipeline, audit
+    app.state.pipeline, app.state.audit, app.state.metrics = pipeline, audit, metrics
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -218,9 +221,16 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
     def health():
         return {"status": "ok"}
 
+    @app.get("/metrics")
+    def prometheus_metrics():
+        # Unauthenticated, like most Prometheus targets: counts only, no addresses or payloads.
+        return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)
+
     @app.post("/v1/flows", dependencies=auth)
     def score_flows(batch: FlowBatch):
-        return pipeline.process(batch_to_frame(batch))
+        result = pipeline.process(batch_to_frame(batch))
+        metrics.record(result)
+        return result
 
     @app.post("/v1/pcap", dependencies=auth)
     async def score_pcap(request: Request):
@@ -234,7 +244,9 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
                 flows = await asyncio.to_thread(flows_from_pcap, path)
             except ValueError:
                 raise HTTPException(status_code=400, detail="not a supported pcap file") from None
-        return await asyncio.to_thread(pipeline.process, flows)
+        result = await asyncio.to_thread(pipeline.process, flows)
+        metrics.record(result)
+        return result
 
     @app.get("/v1/audit", dependencies=auth)
     def audit_entries(after_seq: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=500)] = 100):

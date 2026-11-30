@@ -122,3 +122,17 @@ def test_audit_listing_is_paged(client, syn_flood_pcap):
     first = client.get("/v1/audit?limit=1", headers=H).json()["entries"]
     assert [e["seq"] for e in first] == [1]
     assert client.get("/v1/audit?limit=9999", headers=H).status_code == 422
+
+
+def test_metrics_count_flows_layers_and_audit_height(client, syn_flood_pcap):
+    before = client.get("/metrics").text
+    assert 'ddosguard_detections_total{layer="src_rate"} 0.0' in before
+    client.post("/v1/pcap", headers=H, content=syn_flood_pcap.read_bytes())
+    text = client.get("/metrics").text
+    assert "ddosguard_flows_inspected_total 1000.0" in text
+    assert 'ddosguard_detections_total{layer="src_rate"}' in text and 'layer="src_rate"} 0.0' not in text
+    assert 'ddosguard_mitigations_total{action="dry-run"} 1.0' in text
+    assert "ddosguard_mitigations_active 1.0" in text
+    assert "ddosguard_inference_seconds_count 1.0" in text
+    head = client.get("/v1/audit/verify", headers=H).json()["head_seq"]
+    assert f"ddosguard_audit_head_seq {float(head)}" in text

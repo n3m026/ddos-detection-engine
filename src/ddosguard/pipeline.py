@@ -20,6 +20,7 @@ Rule timestamps are capture times (flow last_seen), so replaying a pcap is deter
 from __future__ import annotations
 
 import threading
+import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 
@@ -51,15 +52,18 @@ class DetectionPipeline:
     def process(self, flows: pd.DataFrame) -> dict:
         """Score a batch of flows (ddosguard.flows schema). Returns a summary with alerts and mitigations."""
         if flows.empty:
-            return {"flows": 0, "flagged": 0, "alerts": [], "mitigations": []}
+            return {"flows": 0, "flagged": 0, "layer_counts": {}, "inference_seconds": 0.0, "alerts": [], "mitigations": []}
         flows = flows.sort_values("last_seen_us", kind="stable").reset_index(drop=True)
         x = model_matrix(flows)
+        t0 = time.perf_counter()
         probs = self.detector.attack_probability(x)
+        inference_seconds = time.perf_counter() - t0
         families = self.detector.family(x)
         threshold = self.detector.threshold
 
         alerts: dict[str, dict] = {}
         flagged = 0
+        layer_counts: dict[str, int] = defaultdict(int)  # flagged flows per layer, for /metrics
         with self._lock:
             records = flows.to_dict("records")
             for i, row in enumerate(records):
@@ -75,6 +79,8 @@ class DetectionPipeline:
                 if not layers:
                     continue
                 flagged += 1
+                for layer in layers:
+                    layer_counts[layer] += 1
                 a = alerts.setdefault(row["src_ip"], {
                     "src_ip": row["src_ip"], "flows": 0, "packets": 0, "layers": set(), "dst": set(),
                     "max_probability": 0.0, "families": defaultdict(int), "_best": i,
@@ -106,7 +112,8 @@ class DetectionPipeline:
                     if d.action != "already-blocked":
                         self.audit.append("mitigation", asdict(d) | {"mode": self.mitigator.mode})
                     mitigations.append(asdict(d))
-        return {"flows": len(flows), "flagged": flagged, "alerts": out_alerts, "mitigations": mitigations}
+        return {"flows": len(flows), "flagged": flagged, "layer_counts": dict(layer_counts),
+                "inference_seconds": inference_seconds, "alerts": out_alerts, "mitigations": mitigations}
 
     def expire(self) -> list[str]:
         gone = self.mitigator.expire()
