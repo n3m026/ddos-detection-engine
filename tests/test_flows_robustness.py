@@ -63,3 +63,10 @@ def test_not_a_pcap_file_is_an_error(tmp_path):
     p.write_bytes(b"MZ\x90\x00 this is not a capture")
     with pytest.raises(ValueError):
         flows_from_pcap(p)
+
+
+def test_file_shorter_than_a_pcap_header_is_an_error(tmp_path):
+    p = tmp_path / "short.pcap"
+    p.write_bytes(b"MZ not a pcap")
+    with pytest.raises(ValueError, match="not a pcap"):
+        flows_from_pcap(p)

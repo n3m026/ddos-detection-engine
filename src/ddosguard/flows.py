@@ -170,7 +170,10 @@ def flows_from_pcap(path: str | Path) -> pd.DataFrame:
     active: dict[tuple, Flow] = {}
     done: list[dict] = []
     with open(path, "rb") as fh:
-        reader = dpkt.pcap.Reader(fh)
+        try:
+            reader = dpkt.pcap.Reader(fh)
+        except (dpkt.UnpackError, ValueError):
+            raise ValueError("not a pcap file") from None
         datalink = reader.datalink()
         if datalink not in _SUPPORTED_DLT:
             raise ValueError(f"unsupported pcap link type {datalink}")
