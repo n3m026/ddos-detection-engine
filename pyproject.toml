@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ddosguard"
+version = "2.0.0.dev0"
+description = "Streaming DDoS detection and mitigation engine (CIC-DDoS2019, cross-day validated)"
+requires-python = ">=3.12"
+# Exact pins live in requirements.txt; these are the minimum the code needs.
+dependencies = [
+    "pandas>=2.2", "pyarrow>=15", "numpy>=1.26", "scikit-learn>=1.5", "xgboost>=2.1",
+    "onnx>=1.16", "onnxruntime>=1.18", "onnxmltools>=1.12", "dpkt>=1.9.8",
+]
+
+[project.urls]
+Repository = "https://github.com/n3m026/ddos-detection-engine"
+
+[project.scripts]
+ddosguard = "ddosguard.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ddosguard = ["data_manifest.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

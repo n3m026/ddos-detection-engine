@@ -1,0 +1,23 @@
+# Raw and derived data: fetched and SHA-256 verified by `python -m ddosguard.data fetch`
+/data/
+*.parquet
+*.csv
+*.zip
+*.pcap
+*.pcapng
+!tests/data/sample.pcap
+
+# Model artifacts are committed (SHA-256 in models/manifest.json) so detect-pcap runs without the dataset
+models/family_xgb.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+
+# Local secrets
+.env
