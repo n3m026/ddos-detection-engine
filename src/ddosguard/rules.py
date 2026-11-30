@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 class SlidingWindowRateRule:
     max_pps: float
     window_s: float = 10.0
-    # shortcut: keys are never evicted; add idle-key eviction before long-running live use (M4).
     _events: dict = field(default_factory=lambda: defaultdict(deque), repr=False)
     _totals: dict = field(default_factory=lambda: defaultdict(int), repr=False)
 
@@ -37,3 +36,10 @@ class SlidingWindowRateRule:
         while q[0][0] <= ts - self.window_s:
             self._totals[key] -= q.popleft()[1]
         return self._totals[key] > self.max_pps * self.window_s
+
+    def evict_idle(self, now: float) -> int:
+        """Forget keys with no packets inside the window ending at `now`. Returns how many were dropped."""
+        idle = [k for k, q in self._events.items() if q[-1][0] <= now - self.window_s]
+        for k in idle:
+            del self._events[k], self._totals[k]
+        return len(idle)
