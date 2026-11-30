@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          pip install -r requirements-dev.txt
+          pip install -e . --no-deps
+      # The raw dataset is not in the repo, so tests that need it are skipped here.
+      # Flow extraction, parity, CLI and model-integrity tests run on the committed
+      # tests/data/sample.pcap and models/.
+      - name: Tests
+        run: pytest -q
+      - name: Test pcap is reproducible from its generator
+        run: |
+          python scripts/make_test_pcap.py --out "$RUNNER_TEMP/regen.pcap"
+          cmp "$RUNNER_TEMP/regen.pcap" tests/data/sample.pcap
+      - name: detect-pcap smoke run (exit 2 = attack flows found)
+        run: |
+          set +e
+          ddosguard detect-pcap tests/data/sample.pcap
+          code=$?
+          [ "$code" -eq 0 ] || [ "$code" -eq 2 ]
+      - name: Bandit (SAST)
+        run: bandit -c pyproject.toml -r src scripts
