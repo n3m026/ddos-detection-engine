@@ -1,0 +1,6 @@
+# LF everywhere, and never rewrite hashed artifacts: models/manifest.json and
+# src/ddosguard/data_manifest.json record SHA-256 digests that CRLF conversion would break.
+* text=auto eol=lf
+models/** binary
+*.pcap binary
+*.onnx binary
