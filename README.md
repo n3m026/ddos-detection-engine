@@ -1,105 +1,138 @@
 # ddos-detection-engine
 
-Streaming DDoS detection and mitigation engine, rebuilt from the v1.0 prototype.
-Repository: https://github.com/n3m026/ddos-detection-engine
-Work in progress: milestone 4 of 5 (detection service, audit log, mitigation). This README only states what the code does today.
+Streaming DDoS detection and mitigation: packet capture → microsecond flow features → ONNX model +
+deterministic rate rules → hash-chained audit log → nftables blocking with TTL.
+Rebuilt from a v1.0 prototype with cross-day validation, a reproducible Docker lab and security CI.
 
-## Results so far (all generated from the raw data)
+Repository: https://github.com/n3m026/ddos-detection-engine ·
+[Architecture](ARCHITECTURE.md) · [Threat model (STRIDE)](THREAT_MODEL.md)
 
-- [reports/evaluation.md](reports/evaluation.md): cross-day evaluation, train on 01-12 and test on 03-11. Binary XGBoost
-  gets F1 0.82 and Benign FPR 0.017; recall on the unseen Portmap attack is 0.93. Syn floods are mostly missed: binary
-  recall 0.53 and family F1 0.00. Day 01-12 has only 533 Syn flows to train on, against 48,840 on 03-11.
-- [reports/evasion.md](reports/evasion.md): 100 B of padding cuts overall recall from 0.71 to 0.43, mostly on Syn and Portmap.
-- [reports/benchmark.md](reports/benchmark.md): ONNX Runtime single-flow latency, p50 0.041 ms / p99 0.142 ms on one
-  laptop thread.
-- Model features: 36 CIC columns that [src/ddosguard/flows.py](src/ddosguard/flows.py) recomputes from packets with the
-  same definition and unit, listed with reasons in [src/ddosguard/features.py](src/ddosguard/features.py). The CIC TCP flag
-  columns are excluded because they are broken in this dataset.
+Every number below comes from code in this repository: the generated reports in [reports/](reports/),
+the tests, or the CI lab run (`scripts/lab_e2e.py`, uploaded as the `lab-results` artifact).
 
-## Detection service
+## Results
 
-`uvicorn --factory ddosguard.api:create_app` starts the API. Configuration is through environment variables, starting
-with `DDOSGUARD_API_KEY`, which must be at least 32 characters (see `Settings.from_env` in
-[src/ddosguard/api.py](src/ddosguard/api.py)).
+### Model, cross-day (train CIC-DDoS2019 day 01-12, test day 03-11)
 
-- `POST /v1/pcap` (raw pcap bytes) and `POST /v1/flows` (JSON flow records) run the dual-layer pipeline in
-  [pipeline.py](src/ddosguard/pipeline.py): the ONNX model and deterministic per-source and per-destination
-  sliding-window packet-rate rules.
-- Policy: a source is blocked when its packet rate exceeds the limit, or when the model is at least 99% sure. A model
-  hit between 50% and 99% only raises an alert, because the model's benign FPR is 1.7%. A destination-rate hit only
-  alerts too, since spoofed floods have no source worth blocking.
-- The model completely misses a single-source SYN flood at 5,000 pps (p = 0.0003). The rate rule catches it, logs it
-  and blocks it; [tests/test_pipeline.py](tests/test_pipeline.py) proves this.
-- Every detection, mitigation and expiry goes into a hash-chained SQLite audit log ([audit.py](src/ddosguard/audit.py)).
-  It uses WAL mode with `BEGIN IMMEDIATE`, so concurrent writers cannot fork the chain.
-  `python scripts/verify_audit_log.py audit.db [--expect-head HASH]` checks the genesis link, contiguous sequence numbers,
-  payload digests and the chain. Truncating the newest entries, or rewriting the whole chain, is only detectable against a
-  head hash recorded somewhere else. There is no signing key.
-- Mitigation ([mitigation.py](src/ddosguard/mitigation.py)) runs in `dry-run` (the default), `nftables` or `webhook` mode,
-  with TTL expiry, and in nftables mode the kernel also enforces an element timeout. Addresses are validated with
-  `ipaddress`, `nft` is called with an argument list, and loopback, link-local, multicast, this host's own addresses and
-  `DDOSGUARD_PROTECTED_CIDRS` are never blocked.
-- Hardening: API keys are compared in constant time, a per-client rate limit and a body-size cap run before parsing,
-  POST bodies must declare Content-Length, NaN, Inf and negative features are rejected, and error responses carry no
-  exception text or submitted values.
-- Limits: the request rate limiter and the rule state live in memory, in one process. Running several API replicas
-  would need a shared store.
+From [reports/evaluation.md](reports/evaluation.md): 306,201 training flows and 125,170 test flows,
+36 features, hyperparameters fixed before the test day was used.
 
-## Flow ingestion
+| Binary XGBoost, all 03-11 flows | Value |
+|---|---|
+| Precision / Recall / F1 | 0.986 / 0.707 / 0.824 |
+| ROC-AUC / PR-AUC | 0.988 / 0.991 |
+| Benign false-positive rate | 0.017 |
+| **Recall on Portmap, never seen in training** | **0.934** (n = 685) |
+| Without the 5,607 test rows that also occur in training | F1 0.809, Portmap 0.908 |
 
-`ddosguard detect-pcap FILE` reads a pcap, builds bidirectional flows, scores each with the SHA-256-verified ONNX model,
-and prints attack verdicts with their top SHAP reasons (`--json` for one object per flow, `--all` to include benign flows).
-Exit code 0 means no attack flows, 2 means at least one, and 1 means an error, including a model that fails its hash check.
+- **Weakness: Syn floods.** Binary recall is 0.53 and family F1 is 0.00. Day 01-12 has only 533 Syn
+  flows to train on, against 48,840 on 03-11. This is the main reason recall is 0.71. The
+  deterministic rate rule covers it (see the live lab).
+- **Family classifier.** Macro F1 over the 6 shared attack families is 0.579: LDAP 0.92, MSSQL 0.92,
+  UDP 0.96, NetBIOS 0.66, Syn 0.00, UDPLag 0.01 (55 test flows).
+- **Baselines.** Random forest F1 0.709 and logistic regression F1 0.621 (scaled inside a `Pipeline`).
 
-The extractor ([flows.py](src/ddosguard/flows.py)) keeps integer microseconds end to end. NFStream was the first plan, but its
-packet timestamps are whole milliseconds: on a UDP flood with 0.2 ms gaps it reported IAT min/max 0/1 ms where the truth is
-0.2/0.2 ms. [tests/test_flows_parity.py](tests/test_flows_parity.py) checks the extractor against an independent scapy + numpy
-reference on every feature of every flow in [tests/data/sample.pcap](tests/data/sample.pcap).
+### Evasion ([reports/evasion.md](reports/evasion.md), 78,743 real attack flows, feature-space simulation)
 
-Limits:
-- The parity test proves the extractor implements the definitions written in `flows.py`. It does not run CICFlowMeter itself.
-- CICFlowMeter's TCP FIN/RST flow termination is not replicated, so long TCP sessions can split differently.
-- `tests/data/sample.pcap` is synthetic, built by [scripts/make_test_pcap.py](scripts/make_test_pcap.py). It is a test fixture,
-  not evidence of detection quality. On it the model flags the UDP flood (with the wrong family, LDAP) and misses the SYN
-  flood, consistent with the Syn weakness in the cross-day evaluation.
+| Transform | Recall (all attacks) | Most affected |
+|---|---|---|
+| none | 0.707 | — |
+| +100 B payload per forward packet | 0.427 | Syn 0.53 → 0.08 |
+| 1000× slower (low-and-slow) | 0.466 | Portmap 0.93 → 0.28, NetBIOS 1.00 → 0.40 |
 
-`models/` is committed (6.2 MB; hashes in `models/manifest.json`) so the CLI runs without the dataset. `scripts/train.py`
-rebuilds it; two runs gave identical metrics.
+Padding does not change the packet rate, so the packet-counting rule is unaffected. Low-and-slow traffic
+below the rule's limit evades both layers. The limit then caps what each source can send.
 
-## Dataset
+### Inference ([reports/benchmark.md](reports/benchmark.md), one laptop, real flows)
 
-CIC-DDoS2019, as the dhoogla Kaggle parquet release (CICFlowMeter flow features). The raw files are not
-in this repository. `python -m ddosguard.data fetch` copies or downloads them and checks every file against
-the SHA-256 and row counts in [src/ddosguard/data_manifest.json](src/ddosguard/data_manifest.json).
+- **ONNX Runtime, single flow, 1 thread:** p50 **0.041 ms**, p95 0.076 ms, p99 0.142 ms. Native XGBoost
+  on the same task: p50 0.90 ms.
+- **Throughput:** 124k flows/s on 1 thread (batch 8192), about 197k flows/s on all threads.
+- **One SHAP explanation (top 5 features):** p50 3.5 ms.
 
-The file names in that release do not match CIC's day naming. The `*-training` files are capture day 03-11,
-and the `*-testing` files are day 01-12. The loader checks this from the labels on every load: Portmap
-exists only on 03-11, and NTP, DNS, SNMP, TFTP and WebDDoS exist only on 01-12.
+### Live Docker lab (GitHub Actions, `container-and-lab` job)
 
-Evaluation plan: train on day 01-12, test on day 03-11. The six attack families present on both days are
-LDAP, MSSQL, NetBIOS, Syn, UDP and UDPLag. Portmap appears only on 03-11, so it serves as the unseen attack.
+`scripts/lab_e2e.py` floods the lab with `hping3` and checks the results end to end:
 
-## Setup (Windows PowerShell)
+| | Dry-run mode | nftables mode (real kernel blocking) |
+|---|---|---|
+| UDP flood (3,000 × 1024 B, about 5,000 pps) | caught by `ml`, p = 1.0; top SHAP reason: `Packet Length Min = 1024` | same |
+| SYN flood (5,000 SYNs, about 5,000 pps) | caught by `ml` + `src_rate` | caught by `src_rate` only: the source was already blocked, the flows were SYN-only, and the model's max was **p = 0.0042** (run 46468576260) |
+| Attacker 172.28.0.66 | `dry-run` decision logged | **in `nft` set `blocklist_v4` with timeout 120 s** |
+| API's own address 172.28.0.10 | the model flagged the API's reply traffic (p ≈ 0.996); the block was **`refused-protected`** | same |
+| Audit chain | `verify_audit_log.py` → `OK: 6 entries` | `OK: 6 entries` |
+| Prometheus / Grafana | `flows_inspected` scraped equal to the API counter (5,003); dashboard `ddosguard` provisioned with no manual setup | same |
 
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
-pip install -e . --no-deps
+These live numbers vary a little from run to run. The 5 s capture windows can split a flood flow, and the
+layer credited for a batch depends on which flows share it. The table shows CI runs 46468576260 and
+46469753090.
 
-# Choose one source:
-python -m ddosguard.data fetch --from-dir C:\path\to\cicddos2019-parquet
-python -m ddosguard.data fetch --kaggle      # needs the kaggle CLI and an API token
+### Security checks in CI
 
-python -m ddosguard.data verify
-pytest -q
-python scripts\data_report.py                # writes reports\data_report.md
-python scripts\train.py                      # models\ + reports\evaluation.md (~4 min)
-python scripts\benchmark.py                  # reports\benchmark.md
-python scripts\evasion.py                    # reports\evasion.md
-ddosguard detect-pcap tests\data\sample.pcap --all
+- pytest: 93 tests pass in CI. 3 more need the raw dataset and run locally, for 96 in total.
+- 6 **real nftables kernel tests** (`sudo`, `CAP_NET_ADMIN`): ruleset, element insertion, kernel TTL
+  expiry, cleanup, and protected CIDRs refused before `nft` runs.
+- Bandit (`src`, `scripts`, `deploy`): no findings.
+- Trivy (`HIGH,CRITICAL`, fixable): **0** in the API image, the sensor image and the repository.
+- Byte-identical regeneration of the test pcap, and a `detect-pcap` smoke run.
+- Actions are pinned by commit SHA, with `permissions: contents: read`.
+
+## Quick start: live lab
+
+Requires Docker with Compose v2 (on Windows: WSL2 + Docker Desktop).
+
+```bash
+cp .env.example .env        # then set DDOSGUARD_API_KEY (32+ chars) and GRAFANA_ADMIN_PASSWORD
+docker compose up -d --build                                   # passive: api, sensor, prometheus, grafana
+docker compose --profile attack run --rm attacker udp-flood    # floods run only on request, lab subnet only
+docker compose --profile attack run --rm attacker syn-flood
 ```
 
-## Data quality findings
+- Grafana: http://127.0.0.1:3000 (dashboard "ddosguard live lab")
+- Prometheus: http://127.0.0.1:9090
+- API: http://127.0.0.1:8000 (`/health`, `/metrics`, `/v1/*` with `X-API-Key`)
+- Real blocking (adds only `CAP_NET_ADMIN` to the api service):
+  `docker compose -f docker-compose.yml -f docker-compose.nftables.yml up -d`
+- Full automated check: `python3 scripts/lab_e2e.py [--nftables]`
 
-See [reports/data_report.md](reports/data_report.md). It is generated from the raw files.
+## Quick start: local Python (Windows PowerShell)
+
+```powershell
+py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt; pip install -e . --no-deps
+pytest -q
+ddosguard detect-pcap tests\data\sample.pcap --all     # exit 2 = attack flows found
+```
+
+To reproduce the reports you need the dataset (not in the repository; checked with SHA-256 on load):
+
+```powershell
+python -m ddosguard.data fetch --from-dir C:\path\to\cicddos2019-parquet   # or: --kaggle
+python scripts\data_report.py; python scripts\train.py; python scripts\benchmark.py; python scripts\evasion.py
+```
+
+## How it works (short)
+
+- **Data.** The dhoogla CIC-DDoS2019 parquet release. Its `*-training` files are capture day 03-11 and its
+  `*-testing` files are day 01-12; the loader checks this from the labels.
+- **Features.** 36 features that the dpkt extractor ([flows.py](src/ddosguard/flows.py)) recomputes from
+  packets with CICFlowMeter's definitions, in µs. A parity test checks them against an independent
+  scapy reference. NFStream was rejected because its timestamps are whole milliseconds.
+- **Model artifacts.** No pickle: XGBoost JSON + ONNX, both SHA-256-verified before loading.
+- **Policy.** A source is blocked when it exceeds the packet-rate limit, or when the model is at least 99%
+  sure. Weaker model hits and destination-rate hits only raise alerts. Loopback, link-local, the host's
+  own addresses and configured CIDRs are never blocked.
+- **Audit.** SQLite WAL with `BEGIN IMMEDIATE`, and a SHA-256 chain over every entry.
+
+## Limitations
+
+- The model misses Syn floods across capture days. Spoofed-source SYN floods only produce alerts.
+- Low-and-slow traffic below the rate limit evades both layers.
+- Truncating or rewriting the audit log is only detectable against an externally stored head hash
+  (`--expect-head`).
+- The request rate limiter and rule state are per process.
+- nftables mode runs the API as root inside the container, with only `NET_ADMIN`.
+- CICFlowMeter's TCP FIN/RST flow termination is not replicated.
+- `tests/data/sample.pcap` is a synthetic test fixture, not evidence of accuracy.
+
+See [THREAT_MODEL.md](THREAT_MODEL.md) for each threat with its control and residual risk.
