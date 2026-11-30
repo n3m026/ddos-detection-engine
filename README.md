@@ -2,7 +2,7 @@
 
 Streaming DDoS detection and mitigation engine, rebuilt from the v1.0 prototype.
 Repository: https://github.com/n3m026/ddos-detection-engine
-Work in progress: milestone 3 of 5 (pcap flow ingestion). This README only states what the code does today.
+Work in progress: milestone 4 of 5 (detection service, audit log, mitigation). This README only states what the code does today.
 
 ## Results so far (all generated from the raw data)
 
@@ -15,6 +15,35 @@ Work in progress: milestone 3 of 5 (pcap flow ingestion). This README only state
 - Model features: 36 CIC columns that [src/ddosguard/flows.py](src/ddosguard/flows.py) recomputes from packets with the
   same definition and unit, listed with reasons in [src/ddosguard/features.py](src/ddosguard/features.py). The CIC TCP flag
   columns are excluded because they are broken in this dataset.
+
+## Detection service
+
+`uvicorn --factory ddosguard.api:create_app` starts the API. Configuration is through environment variables, starting
+with `DDOSGUARD_API_KEY`, which must be at least 32 characters (see `Settings.from_env` in
+[src/ddosguard/api.py](src/ddosguard/api.py)).
+
+- `POST /v1/pcap` (raw pcap bytes) and `POST /v1/flows` (JSON flow records) run the dual-layer pipeline in
+  [pipeline.py](src/ddosguard/pipeline.py): the ONNX model and deterministic per-source and per-destination
+  sliding-window packet-rate rules.
+- Policy: a source is blocked when its packet rate exceeds the limit, or when the model is at least 99% sure. A model
+  hit between 50% and 99% only raises an alert, because the model's benign FPR is 1.7%. A destination-rate hit only
+  alerts too, since spoofed floods have no source worth blocking.
+- The model completely misses a single-source SYN flood at 5,000 pps (p = 0.0003). The rate rule catches it, logs it
+  and blocks it; [tests/test_pipeline.py](tests/test_pipeline.py) proves this.
+- Every detection, mitigation and expiry goes into a hash-chained SQLite audit log ([audit.py](src/ddosguard/audit.py)).
+  It uses WAL mode with `BEGIN IMMEDIATE`, so concurrent writers cannot fork the chain.
+  `python scripts/verify_audit_log.py audit.db [--expect-head HASH]` checks the genesis link, contiguous sequence numbers,
+  payload digests and the chain. Truncating the newest entries, or rewriting the whole chain, is only detectable against a
+  head hash recorded somewhere else. There is no signing key.
+- Mitigation ([mitigation.py](src/ddosguard/mitigation.py)) runs in `dry-run` (the default), `nftables` or `webhook` mode,
+  with TTL expiry, and in nftables mode the kernel also enforces an element timeout. Addresses are validated with
+  `ipaddress`, `nft` is called with an argument list, and loopback, link-local, multicast, this host's own addresses and
+  `DDOSGUARD_PROTECTED_CIDRS` are never blocked.
+- Hardening: API keys are compared in constant time, a per-client rate limit and a body-size cap run before parsing,
+  POST bodies must declare Content-Length, NaN, Inf and negative features are rejected, and error responses carry no
+  exception text or submitted values.
+- Limits: the request rate limiter and the rule state live in memory, in one process. Running several API replicas
+  would need a shared store.
 
 ## Flow ingestion
 
