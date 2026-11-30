@@ -1,0 +1,10 @@
+# Runtime pins for the API container only (no training stack).
+# xgboost-cpu is the same `xgboost` module without the ~200 MB CUDA/NCCL dependency.
+numpy==2.5.5
+pandas==3.1.1
+xgboost-cpu==3.4.1
+onnxruntime==1.32.0
+dpkt==1.9.8
+fastapi==0.165.0
+uvicorn==0.55.0
+prometheus-client==0.26.0

@@ -1,0 +1,12 @@
+.git
+.venv
+.github
+data
+reports
+tests
+**/__pycache__
+*.pcap
+*.db
+*.db-wal
+*.db-shm
+.env
