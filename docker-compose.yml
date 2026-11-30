@@ -1,0 +1,107 @@
+# ddosguard live lab.  docker compose up -d   (passive: no traffic generator runs)
+# Floods only on explicit request:  docker compose --profile attack run --rm attacker udp-flood
+# Real blocking (opt-in):  docker compose -f docker-compose.yml -f docker-compose.nftables.yml up -d
+
+name: ddosguard
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *hardened
+    build: {context: ., dockerfile: Dockerfile}
+    image: ddosguard-api:local
+    environment:
+      DDOSGUARD_API_KEY: ${DDOSGUARD_API_KEY:?set DDOSGUARD_API_KEY in .env (see .env.example)}
+      DDOSGUARD_HOST: 0.0.0.0
+      DDOSGUARD_MITIGATION_MODE: dry-run
+      DDOSGUARD_MITIGATION_TTL_S: ${DDOSGUARD_MITIGATION_TTL_S:-120}
+      # Gateway and the API itself are never blocked, whatever a spoofed packet claims.
+      DDOSGUARD_PROTECTED_CIDRS: 172.28.0.1/32,172.28.0.10/32
+      DDOSGUARD_SRC_MAX_PPS: ${DDOSGUARD_SRC_MAX_PPS:-200}
+      DDOSGUARD_DST_MAX_PPS: ${DDOSGUARD_DST_MAX_PPS:-2000}
+      DDOSGUARD_RATE_WINDOW_S: "10"
+    volumes:
+      - audit-data:/data            # the only writable path besides /tmp
+    networks:
+      lab: {ipv4_address: 172.28.0.10}
+      mgmt: {}
+    ports: ["127.0.0.1:8000:8000"]
+
+  sensor:
+    build: {context: ., dockerfile: deploy/sensor/Dockerfile}
+    image: ddosguard-sensor:local
+    # Same hardening as the anchor, except no-new-privileges: tcpdump holds cap_net_raw as a
+    # file capability for the non-root user, and no-new-privileges would strip it at exec
+    # (see THREAT_MODEL.md).
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    network_mode: "service:api"     # sees exactly the traffic that reaches the protected service
+    environment:
+      DDOSGUARD_API_KEY: ${DDOSGUARD_API_KEY:?set DDOSGUARD_API_KEY in .env}
+      DDOSGUARD_API_URL: http://127.0.0.1:8000
+      SENSOR_WINDOW_S: "5"
+      SENSOR_BPF: net 172.28.0.0/24
+    depends_on:
+      api: {condition: service_healthy}
+
+  attacker:
+    profiles: ["attack"]
+    build: {context: ., dockerfile: deploy/attacker/Dockerfile}
+    image: ddosguard-attacker:local
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      LAB_SUBNET: 172.28.0.0/24
+      LAB_TARGET: 172.28.0.10
+    networks:
+      lab: {ipv4_address: 172.28.0.66}
+
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.16.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=2d"]
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [mgmt]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    <<: *hardened
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_DEFAULT_THEME: dark
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ddosguard.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [mgmt]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+
+networks:
+  lab:
+    internal: true                  # no route out: lab floods cannot leave the host
+    ipam: {config: [{subnet: 172.28.0.0/24, gateway: 172.28.0.1}]}
+  mgmt: {}
+
+volumes:
+  audit-data: {}
+  prometheus-data: {}
+  grafana-data: {}
