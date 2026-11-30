@@ -57,15 +57,15 @@ below the rule's limit evades both layers. The limit then caps what each source 
 | | Dry-run mode | nftables mode (real kernel blocking) |
 |---|---|---|
 | UDP flood (3,000 × 1024 B, about 5,000 pps) | caught by `ml`, p = 1.0; top SHAP reason: `Packet Length Min = 1024` | same |
-| SYN flood (5,000 SYNs, about 5,000 pps) | caught by `ml` + `src_rate` | caught by `src_rate` only: the source was already blocked, the flows were SYN-only, and the model's max was **p = 0.0042** (run 46468576260) |
+| SYN flood (5,000 SYNs, about 5,000 pps) | caught by `ml` + `src_rate` | caught by `src_rate` only: the source was already blocked, the flows were SYN-only, and the model's max was **p = 0.0042** |
 | Attacker 172.28.0.66 | `dry-run` decision logged | **in `nft` set `blocklist_v4` with timeout 120 s** |
 | API's own address 172.28.0.10 | the model flagged the API's reply traffic (p ≈ 0.996); the block was **`refused-protected`** | same |
 | Audit chain | `verify_audit_log.py` → `OK: 6 entries` | `OK: 6 entries` |
-| Prometheus / Grafana | `flows_inspected` scraped equal to the API counter (5,003); dashboard `ddosguard` provisioned with no manual setup | same |
+| Prometheus / Grafana | `flows_inspected` scraped equal to the API counter (5,002); dashboard `ddosguard` provisioned with no manual setup | same |
 
-These live numbers vary a little from run to run. The 5 s capture windows can split a flood flow, and the
-layer credited for a batch depends on which flows share it. The table shows CI runs 46468576260 and
-46469753090.
+Source: CI run 46471006496 on `main`. Earlier runs gave the same verdicts with small differences: the 5 s
+capture windows can split a flood flow, so which layer gets credited for a batch depends on which flows
+share it.
 
 ### Security checks in CI
 
