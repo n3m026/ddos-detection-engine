@@ -1,0 +1,113 @@
+{
+  "seed": 42,
+  "n_features": 77,
+  "days": {
+    "01-12": {
+      "rows": 306201,
+      "families": {
+        "NTP": 121368,
+        "TFTP": 98917,
+        "Benign": 51404,
+        "UDP": 10420,
+        "UDPLag": 8872,
+        "MSSQL": 6212,
+        "DNS": 3669,
+        "SNMP": 2717,
+        "LDAP": 1440,
+        "NetBIOS": 598,
+        "Syn": 533,
+        "WebDDoS": 51
+      },
+      "duplicate_feature_rows": 3736,
+      "duplicate_share": 0.0122,
+      "duplicates_by_family": {
+        "Benign": 1559,
+        "SNMP": 580,
+        "LDAP": 446,
+        "UDPLag": 396,
+        "MSSQL": 340,
+        "UDP": 166,
+        "NetBIOS": 144,
+        "TFTP": 78,
+        "NTP": 25,
+        "WebDDoS": 2
+      },
+      "feature_vectors_with_conflicting_labels": 1760,
+      "random_80_20_test_rows_seen_in_train": 0.0175,
+      "nan_cells": 0,
+      "inf_cells": 0,
+      "constant_columns": [
+        "Bwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd PSH Flags",
+        "Bwd URG Flags",
+        "ECE Flag Count",
+        "FIN Flag Count",
+        "Fwd Avg Bulk Rate",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd URG Flags",
+        "PSH Flag Count"
+      ]
+    },
+    "03-11": {
+      "rows": 125170,
+      "families": {
+        "Syn": 48840,
+        "Benign": 46427,
+        "UDP": 18090,
+        "MSSQL": 8523,
+        "LDAP": 1906,
+        "Portmap": 685,
+        "NetBIOS": 644,
+        "UDPLag": 55
+      },
+      "duplicate_feature_rows": 4079,
+      "duplicate_share": 0.0326,
+      "duplicates_by_family": {
+        "Syn": 1611,
+        "Benign": 1326,
+        "UDP": 524,
+        "Portmap": 248,
+        "NetBIOS": 170,
+        "MSSQL": 160,
+        "LDAP": 21,
+        "UDPLag": 19
+      },
+      "feature_vectors_with_conflicting_labels": 570,
+      "random_80_20_test_rows_seen_in_train": 0.0494,
+      "nan_cells": 0,
+      "inf_cells": 0,
+      "constant_columns": [
+        "Bwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd PSH Flags",
+        "Bwd URG Flags",
+        "ECE Flag Count",
+        "FIN Flag Count",
+        "Fwd Avg Bulk Rate",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd URG Flags",
+        "PSH Flag Count"
+      ]
+    }
+  },
+  "cross_day": {
+    "shared_families": [
+      "LDAP",
+      "MSSQL",
+      "NetBIOS",
+      "Syn",
+      "UDP",
+      "UDPLag"
+    ],
+    "unseen_test_families": [
+      "Portmap"
+    ],
+    "test_rows_seen_in_train": 5607,
+    "test_rows_seen_in_train_share": 0.0448
+  }
+}
