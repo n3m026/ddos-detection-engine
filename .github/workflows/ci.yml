@@ -11,8 +11,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -21,10 +21,14 @@ jobs:
           pip install -r requirements-dev.txt
           pip install -e . --no-deps
       # The raw dataset is not in the repo, so tests that need it are skipped here.
-      # Flow extraction, parity, CLI and model-integrity tests run on the committed
-      # tests/data/sample.pcap and models/.
+      # Flow extraction, parity, CLI, model-integrity, audit, mitigation and API tests run
+      # on the committed tests/data/sample.pcap and models/.
       - name: Tests
         run: pytest -q
+      - name: Real nftables integration test (kernel sets, CAP_NET_ADMIN via sudo)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+          sudo -E env "PATH=$PATH" DDOSGUARD_NFT_TEST=1 python -m pytest -v tests/integration
       - name: Test pcap is reproducible from its generator
         run: |
           python scripts/make_test_pcap.py --out "$RUNNER_TEMP/regen.pcap"
@@ -36,4 +40,56 @@ jobs:
           code=$?
           [ "$code" -eq 0 ] || [ "$code" -eq 2 ]
       - name: Bandit (SAST)
-        run: bandit -c pyproject.toml -r src scripts
+        run: bandit -c pyproject.toml -r src scripts deploy
+
+  container-and-lab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lab secrets for this run only
+        run: |
+          {
+            echo "DDOSGUARD_API_KEY=$(openssl rand -hex 32)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+          } > .env
+      - name: Build images
+        run: docker compose --profile attack build api sensor attacker
+      - name: Trivy - api image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ddosguard-api:local
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Trivy - sensor image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ddosguard-sensor:local
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Trivy - repository filesystem
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - name: Live lab, dry-run mode (UDP flood -> ml, SYN flood -> rate rule, metrics, audit)
+        run: python3 scripts/lab_e2e.py --out lab_dry_run.json
+      - name: Live lab, nftables mode (real kernel blocking inside the api container)
+        run: python3 scripts/lab_e2e.py --nftables --out lab_nftables.json
+      - name: Job summary
+        if: always()
+        run: |
+          for f in lab_dry_run.json lab_nftables.json; do
+            [ -f "$f" ] || continue
+            { echo "### $f"; echo '```json'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lab-results
+          path: lab_*.json
+          if-no-files-found: ignore
