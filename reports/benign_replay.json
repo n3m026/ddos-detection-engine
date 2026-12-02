@@ -1,0 +1,37 @@
+{
+  "benign_flows": 97831,
+  "seed": 42,
+  "window_s": 5.0,
+  "pipeline_config": {
+    "src_max_pps": 1000.0,
+    "dst_max_pps": 5000.0,
+    "syn_max_pps": 200.0,
+    "window_s": 10.0,
+    "persistence_windows": 3,
+    "persistence_window_s": 5.0,
+    "persistence_min_packets": 100,
+    "one_way_max_bwd_ratio": 0.1
+  },
+  "scenarios": [
+    {
+      "sources": 2000,
+      "rate": 500,
+      "flows": 97831,
+      "model_positive_flows": 623,
+      "shadow_alerts": 618,
+      "automated_blocks": 0,
+      "mitigation_decisions": {},
+      "v2_0_policy_blocks_counterfactual": 109
+    },
+    {
+      "sources": 50,
+      "rate": 500,
+      "flows": 97831,
+      "model_positive_flows": 623,
+      "shadow_alerts": 370,
+      "automated_blocks": 0,
+      "mitigation_decisions": {},
+      "v2_0_policy_blocks_counterfactual": 46
+    }
+  ]
+}
