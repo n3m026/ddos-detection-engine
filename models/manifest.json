@@ -1,5 +1,5 @@
 {
-  "created_utc": "2026-11-30T12:37:52+00:00",
+  "created_utc": "2026-12-02T03:37:14+00:00",
   "features": [
     "Protocol",
     "Flow Duration",
@@ -36,7 +36,14 @@
     "Flow Packets/s",
     "Flow Bytes/s",
     "Fwd Packets/s",
-    "Bwd Packets/s"
+    "Bwd Packets/s",
+    "Packet Length CV",
+    "Fwd Packet Length CV",
+    "Bwd Packet Length CV",
+    "Flow IAT CV",
+    "Fwd IAT CV",
+    "Flow IAT Max/Mean",
+    "Bwd/Fwd Packet Ratio"
   ],
   "binary": {
     "xgboost_json": "binary_xgb.json",
@@ -104,8 +111,8 @@
   },
   "onnx_opset": 15,
   "onnx_parity_max_abs_diff": {
-    "binary": 4.172325134277344e-07,
-    "family": 1.1324882507324219e-06
+    "binary": 4.470348358154297e-07,
+    "family": 9.238719940185547e-07
   },
   "versions": {
     "python": "3.12.10",
@@ -116,8 +123,8 @@
     "numpy": "2.5.5"
   },
   "artifacts": {
-    "binary_xgb.json": "0e191e3b231bbe83abf8d2f4a22e6561f5c71ef859c99d02d2f46491c45b42a4",
-    "binary_xgb.onnx": "9b53d9948a1b6ad04c469c623df1a88583319101c77ed47749397c879c944df1",
-    "family_xgb.onnx": "6c02276fb3995e314255ae80822cc219320359958845fedcd7c8ea2a33bc7dcb"
+    "binary_xgb.json": "23218b4242a8a533051f6c5e6a4b722989c2d62d1f0c88a24000cac6cb0342cf",
+    "binary_xgb.onnx": "33eff33d45efb5cc096ad1ae4434ec1b70f18d164feb9685ee10d6ea597a038e",
+    "family_xgb.onnx": "19d1dca57d13a5e6322d6b03bdf0af68a045f79af2d52686c01db272ce10bdaf"
   }
 }

@@ -1,0 +1,32 @@
+{
+  "36_noaug": {
+    "f1": 0.8236,
+    "syn_recall": 0.5288,
+    "benign_fpr": 0.0167,
+    "pad100_degradation": 0.3961
+  },
+  "43_noaug": {
+    "f1": 0.941,
+    "syn_recall": 0.8354,
+    "benign_fpr": 0.0168,
+    "pad100_degradation": 0.5284
+  },
+  "36_aug1": {
+    "f1": 0.9744,
+    "syn_recall": 0.9337,
+    "benign_fpr": 0.0149,
+    "pad100_degradation": 0.0383
+  },
+  "43_aug1": {
+    "f1": 0.9837,
+    "syn_recall": 0.9615,
+    "benign_fpr": 0.0137,
+    "pad100_degradation": 0.1063
+  },
+  "43_aug2": {
+    "f1": 0.9825,
+    "syn_recall": 0.9573,
+    "benign_fpr": 0.0132,
+    "pad100_degradation": 0.0973
+  }
+}

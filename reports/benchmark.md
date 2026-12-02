@@ -7,19 +7,19 @@ ONNX Runtime 1.32.0, XGBoost 3.4.1. Real day 03-11 flows.
 
 | Path | p50 | p95 | p99 | mean |
 |---|---:|---:|---:|---:|
-| onnxruntime_1_thread | 0.041 | 0.076 | 0.1423 | 0.0466 |
-| xgboost_native_inplace | 0.8999 | 1.8871 | 3.4278 | 1.047 |
-| shap_explain_top5 | 3.461 | 5.9222 | 7.9364 | 3.5444 |
+| onnxruntime_1_thread | 0.0177 | 0.02 | 0.0246 | 0.0182 |
+| xgboost_native_inplace | 1.1547 | 1.4054 | 1.7476 | 1.0989 |
+| shap_explain_top5 | 6.0288 | 6.7267 | 8.6576 | 6.1467 |
 
 ## ONNX Runtime throughput, flows/s (100000 flows, median of 3 runs)
 
 | Config | Flows/s |
 |---|---:|
-| threads_1_batch_1 | 20795.6 |
-| threads_1_batch_64 | 97901.8 |
-| threads_1_batch_1024 | 111578.9 |
-| threads_1_batch_8192 | 123832.0 |
-| threads_all_batch_1 | 42043.8 |
-| threads_all_batch_64 | 196258.0 |
-| threads_all_batch_1024 | 196668.6 |
-| threads_all_batch_8192 | 190213.3 |
+| threads_1_batch_1 | 14109.2 |
+| threads_1_batch_64 | 55229.9 |
+| threads_1_batch_1024 | 64838.0 |
+| threads_1_batch_8192 | 66553.0 |
+| threads_all_batch_1 | 5467.0 |
+| threads_all_batch_64 | 29005.2 |
+| threads_all_batch_1024 | 32835.9 |
+| threads_all_batch_8192 | 33693.5 |

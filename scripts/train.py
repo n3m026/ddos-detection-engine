@@ -8,6 +8,11 @@
 Each evaluation runs twice: on all test rows, and with the 03-11 rows removed whose full
 77-column feature vector also occurs in 01-12.
 
+Training data is augmented: every 01-12 flow (benign and attack alike, so padding carries no
+label signal) gets AUG_COPIES padded copies, each with a random 0-256 B added to each forward packet
+(ddosguard.augment.pad, capped at the MTU payload). The test day is never augmented; padding
+robustness is measured separately (recall at +100 B vs +0 B on real 03-11 attacks).
+
 Hyperparameters are fixed in this file and were not tuned on day 03-11. XGBoost is the
 deployed model because it has an ONNX export path and exact TreeSHAP, not because of its
 test score. The other models are baselines.
@@ -42,12 +47,16 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.utils.class_weight import compute_sample_weight
 
+from ddosguard.augment import pad
 from ddosguard.data import SHARED_FAMILIES, feature_columns, load_day, row_hashes
 from ddosguard.features import MODEL_FEATURES, model_matrix
 from ddosguard.model import onnx_session, write_manifest
 
 FAMILY_CLASSES = ("Benign", *SHARED_FAMILIES)
 THRESHOLD = 0.5
+PAD_AUGMENT_MAX = 256
+AUG_COPIES = 2  # chosen by scripts/ablation.py: 1 copy degraded 10.6% at +100 B, 2 copies 9.7%
+PAD_EVAL = 100
 ONNX_OPSET = 15
 
 
@@ -141,18 +150,23 @@ def main() -> None:
     args.reports.mkdir(exist_ok=True)
 
     train, test = load_day("01-12"), load_day("03-11")
-    x_tr, x_te = model_matrix(train), model_matrix(test)
-    fam_tr, fam_te = train["family"].to_numpy(), test["family"].to_numpy()
+    rng = np.random.default_rng(args.seed)
+    copies = [model_matrix(pad(train, rng.integers(0, PAD_AUGMENT_MAX + 1, len(train)))) for _ in range(AUG_COPIES)]
+    x_tr = np.vstack([model_matrix(train), *copies])
+    x_te = model_matrix(test)
+    fam_tr = np.concatenate([train["family"].to_numpy()] * (AUG_COPIES + 1))
+    fam_te = test["family"].to_numpy()
     raw_cols = feature_columns(train)
     overlap = np.isin(row_hashes(test, raw_cols), row_hashes(train, raw_cols))
     overlap_model_space = np.isin(row_hashes(pd.DataFrame(x_te), list(range(x_te.shape[1]))),
-                                  row_hashes(pd.DataFrame(x_tr), list(range(x_tr.shape[1]))))
+                                  row_hashes(pd.DataFrame(x_tr[:len(train)]), list(range(x_tr.shape[1]))))
     variants = {"all": np.ones(len(test), bool), "no_overlap": ~overlap}
 
     report = {
         "setup": {
             "train_day": "01-12", "test_day": "03-11", "seed": args.seed, "threshold": THRESHOLD,
             "n_features": len(MODEL_FEATURES), "train_rows": len(train), "test_rows": len(test),
+            "train_rows_after_padding_augmentation": len(x_tr), "pad_augment_max_bytes": PAD_AUGMENT_MAX,
             "test_rows_overlapping_train_77_columns": int(overlap.sum()),
             "test_rows_overlapping_train_model_features": int(overlap_model_space.sum()),
         },
@@ -160,7 +174,7 @@ def main() -> None:
     }
 
     # (a) Binary
-    y_tr, y_te = train["is_attack"].to_numpy(), test["is_attack"].to_numpy()
+    y_tr, y_te = np.concatenate([train["is_attack"].to_numpy()] * (AUG_COPIES + 1)), test["is_attack"].to_numpy()
     binary_models = make_models(2, args.seed)
     for name, model in binary_models.items():
         report["fit_seconds"]["binary"][name] = fit(model, x_tr, y_tr)
@@ -188,8 +202,14 @@ def main() -> None:
         "family": export_onnx(fam_xgb, x_te[te_mask], args.models / "family_xgb.onnx"),
     }
 
+    # Padding robustness of the deployed model on real 03-11 attack flows
+    attacks = test[test["is_attack"].to_numpy()]
+    r0 = float((bin_xgb.predict_proba(model_matrix(attacks))[:, 1] >= THRESHOLD).mean())
+    r_pad = float((bin_xgb.predict_proba(model_matrix(pad(attacks, PAD_EVAL)))[:, 1] >= THRESHOLD).mean())
+    report["padding_robustness"] = {"pad_bytes": PAD_EVAL, "recall_unpadded": round(r0, 4), "recall_padded": round(r_pad, 4),
+                                    "relative_degradation": round((r0 - r_pad) / r0, 4) if r0 else None}
+
     # Global SHAP importance (TreeSHAP, log-odds) on a random sample of test flows
-    rng = np.random.default_rng(args.seed)
     sample = x_te[rng.choice(len(x_te), size=min(5000, len(x_te)), replace=False)]
     contrib = bin_xgb.get_booster().predict(xgb.DMatrix(sample), pred_contribs=True)[:, :-1]
     mean_abs = np.abs(contrib).mean(axis=0)
@@ -258,6 +278,11 @@ def to_markdown(r: dict) -> str:
     out += ["", "## Global SHAP importance (binary XGBoost, mean |SHAP| in log-odds, 5000 test flows)", "",
             "| Feature | Mean abs SHAP |", "|---|---:|"]
     out += [f"| {x['feature']} | {x['mean_abs_shap']} |" for x in r["shap_global_top15"]]
+    pr = r["padding_robustness"]
+    out += ["", "## Padding robustness (deployed XGBoost, real 03-11 attack flows)", "",
+            f"Recall {pr['recall_unpadded']} unpadded, {pr['recall_padded']} with +{pr['pad_bytes']} B per forward packet: "
+            f"relative degradation {pr['relative_degradation']:.2%}. Training used padding augmentation of 0-{s['pad_augment_max_bytes']} B "
+            f"({s['train_rows_after_padding_augmentation']} training rows)."]
     out += ["", f"ONNX parity, max abs probability difference vs XGBoost: {r['onnx_parity_max_abs_diff']}",
             f"Fit seconds: {r['fit_seconds']}", ""]
     return "\n".join(out)

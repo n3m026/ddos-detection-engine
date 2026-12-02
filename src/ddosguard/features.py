@@ -38,7 +38,15 @@ BASE_FEATURES: tuple[str, ...] = tuple(FEATURE_UNITS)
 # identical. Checked against the CIC columns: relative error < 1e-7 on day 03-11.
 DERIVED_FEATURES: tuple[str, ...] = ("Flow Packets/s", "Flow Bytes/s", "Fwd Packets/s", "Bwd Packets/s")
 
-MODEL_FEATURES: tuple[str, ...] = BASE_FEATURES + DERIVED_FEATURES
+# Scale-free shape features (coefficients of variation and ratios), also recomputed from base
+# features. They describe how uniform a flow is rather than how many bytes it carries, so the
+# model has signal that a byte-padding attacker does not shift the way raw lengths shift.
+INVARIANT_FEATURES: tuple[str, ...] = (
+    "Packet Length CV", "Fwd Packet Length CV", "Bwd Packet Length CV",
+    "Flow IAT CV", "Fwd IAT CV", "Flow IAT Max/Mean", "Bwd/Fwd Packet Ratio",
+)
+
+MODEL_FEATURES: tuple[str, ...] = BASE_FEATURES + DERIVED_FEATURES + INVARIANT_FEATURES
 
 EXCLUDED: dict[str, tuple[str, ...]] = {
     # Measured in this release: binary 0/1 instead of counts, never set on UDP, and SYN set in
@@ -75,4 +83,17 @@ def model_matrix(df: pd.DataFrame) -> np.ndarray:
     fwd_p, bwd_p = col["Total Fwd Packets"], col["Total Backward Packets"]
     total_bytes = col["Fwd Packets Length Total"] + col["Bwd Packets Length Total"]
     derived = np.column_stack([(fwd_p + bwd_p) / seconds, total_bytes / seconds, fwd_p / seconds, bwd_p / seconds])
-    return np.hstack([base, derived]).astype(np.float32)
+
+    def ratio(a, b):
+        return np.divide(a, b, out=np.zeros_like(a), where=b > 0)
+
+    invariant = np.column_stack([
+        ratio(col["Packet Length Std"], col["Packet Length Mean"]),
+        ratio(col["Fwd Packet Length Std"], col["Fwd Packet Length Mean"]),
+        ratio(col["Bwd Packet Length Std"], col["Bwd Packet Length Mean"]),
+        ratio(col["Flow IAT Std"], col["Flow IAT Mean"]),
+        ratio(col["Fwd IAT Std"], col["Fwd IAT Mean"]),
+        ratio(col["Flow IAT Max"], col["Flow IAT Mean"]),
+        ratio(bwd_p, fwd_p),
+    ])
+    return np.hstack([base, derived, invariant]).astype(np.float32)

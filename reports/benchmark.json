@@ -1,33 +1,33 @@
 {
   "single_flow_latency_ms": {
     "onnxruntime_1_thread": {
-      "p50": 0.041,
-      "p95": 0.076,
-      "p99": 0.1423,
-      "mean": 0.0466
+      "p50": 0.0177,
+      "p95": 0.02,
+      "p99": 0.0246,
+      "mean": 0.0182
     },
     "xgboost_native_inplace": {
-      "p50": 0.8999,
-      "p95": 1.8871,
-      "p99": 3.4278,
-      "mean": 1.047
+      "p50": 1.1547,
+      "p95": 1.4054,
+      "p99": 1.7476,
+      "mean": 1.0989
     },
     "shap_explain_top5": {
-      "p50": 3.461,
-      "p95": 5.9222,
-      "p99": 7.9364,
-      "mean": 3.5444
+      "p50": 6.0288,
+      "p95": 6.7267,
+      "p99": 8.6576,
+      "mean": 6.1467
     }
   },
   "throughput_flows_per_s": {
-    "threads_1_batch_1": 20795.6,
-    "threads_1_batch_64": 97901.8,
-    "threads_1_batch_1024": 111578.9,
-    "threads_1_batch_8192": 123832.0,
-    "threads_all_batch_1": 42043.8,
-    "threads_all_batch_64": 196258.0,
-    "threads_all_batch_1024": 196668.6,
-    "threads_all_batch_8192": 190213.3
+    "threads_1_batch_1": 14109.2,
+    "threads_1_batch_64": 55229.9,
+    "threads_1_batch_1024": 64838.0,
+    "threads_1_batch_8192": 66553.0,
+    "threads_all_batch_1": 5467.0,
+    "threads_all_batch_64": 29005.2,
+    "threads_all_batch_1024": 32835.9,
+    "threads_all_batch_8192": 33693.5
   },
   "throughput_rows": 100000,
   "single_flow_iterations": 10000,
