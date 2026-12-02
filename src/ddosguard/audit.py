@@ -16,17 +16,35 @@ What it proves, and what it does not:
   rows, or rewriting the whole chain from some point on. Anyone with write access to the
   file can recompute SHA-256, since there is no secret key. Publish head() somewhere the
   writer cannot change (a ticket, a second host, a signed log) to close this.
+
+Optional Ed25519 checkpoints (AUDIT_SIGNING_PRIVATE_KEY = 64 hex chars, a raw private key):
+- Every entry gets signature = Ed25519(f"ddosguard-audit-checkpoint-v1|{seq}|{hash}") in a
+  `signature` column, and the signed head is logged as a JSON checkpoint line (logger
+  "ddosguard.audit.checkpoint"), i.e. it leaves the database.
+- verify(pubkey=...) requires a valid signature on every row: someone who can write the DB
+  but does not hold the private key cannot rewrite the chain from genesis, nor append.
+- verify(pubkey=..., checkpoint=...) also requires the chain to still contain an exported,
+  signed checkpoint: deleting the newest rows together with their signatures is caught.
+  Truncation after the last exported checkpoint remains undetectable; that is the gap
+  between two exports.
+- The private key lives in the API process: an attacker with code execution there can sign.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+checkpoint_log = logging.getLogger("ddosguard.audit.checkpoint")
 
 GENESIS_PREV_HASH = "0" * 64
 
@@ -41,6 +59,30 @@ CREATE TABLE IF NOT EXISTS audit_log (
     hash           TEXT NOT NULL
 )
 """
+
+
+_SELECT_SIGNED = "SELECT seq, ts, event, payload, payload_sha256, prev_hash, hash, signature FROM audit_log ORDER BY seq"
+_SELECT_UNSIGNED = "SELECT seq, ts, event, payload, payload_sha256, prev_hash, hash, NULL FROM audit_log ORDER BY seq"
+
+
+def checkpoint_message(seq: int, head_hash: str) -> bytes:
+    return f"ddosguard-audit-checkpoint-v1|{seq}|{head_hash}".encode()
+
+
+def private_key_from_hex(hex_key: str) -> Ed25519PrivateKey:
+    return Ed25519PrivateKey.from_private_bytes(bytes.fromhex(hex_key.strip()))
+
+
+def public_key_from_hex(hex_key: str) -> Ed25519PublicKey:
+    return Ed25519PublicKey.from_public_bytes(bytes.fromhex(hex_key.strip()))
+
+
+def _signature_ok(pub: Ed25519PublicKey, seq: int, head_hash: str, sig_hex: str | None) -> bool:
+    try:
+        pub.verify(bytes.fromhex(sig_hex or ""), checkpoint_message(seq, head_hash))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
 
 
 def canonical_json(payload: dict) -> str:
@@ -65,11 +107,14 @@ class VerifyResult:
 
 
 class AuditLog:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, signing_key: Ed25519PrivateKey | None = None):
         self.path = str(path)
+        self.signing_key = signing_key
         with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(_SCHEMA)
+            if "signature" not in {r[1] for r in conn.execute("PRAGMA table_info(audit_log)")}:
+                conn.execute("ALTER TABLE audit_log ADD COLUMN signature TEXT")  # pre-signing databases
 
     def _connect(self) -> sqlite3.Connection:
         # isolation_level=None: no implicit transactions; we issue BEGIN IMMEDIATE ourselves.
@@ -87,11 +132,16 @@ class AuditLog:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
             seq, prev = (row[0] + 1, row[1]) if row else (1, GENESIS_PREV_HASH)
+            h = entry_hash(prev, seq, ts, event, digest)
+            sig = self.signing_key.sign(checkpoint_message(seq, h)).hex() if self.signing_key else None
             conn.execute(
-                "INSERT INTO audit_log (seq, ts, event, payload, payload_sha256, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
-                (seq, ts, event, body, digest, prev, entry_hash(prev, seq, ts, event, digest)),
+                "INSERT INTO audit_log (seq, ts, event, payload, payload_sha256, prev_hash, hash, signature) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (seq, ts, event, body, digest, prev, h, sig),
             )
             conn.execute("COMMIT")
+            if sig:
+                checkpoint_log.info(json.dumps({"seq": seq, "hash": h, "signature": sig}))
             return seq
         except BaseException:
             if conn.in_transaction:
@@ -114,19 +164,29 @@ class AuditLog:
             row = conn.execute("SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
         return (row[0], row[1]) if row else (0, GENESIS_PREV_HASH)
 
-    def verify(self, expected_head: str | None = None) -> VerifyResult:
-        return verify(self.path, expected_head)
+    def verify(self, expected_head: str | None = None, pubkey: Ed25519PublicKey | None = None,
+               checkpoint: dict | None = None) -> VerifyResult:
+        return verify(self.path, expected_head, pubkey, checkpoint)
 
 
-def verify(path: str | Path, expected_head: str | None = None) -> VerifyResult:
-    """Walk the whole chain. Stops at the first broken link and reports it."""
+def verify(path: str | Path, expected_head: str | None = None, pubkey: Ed25519PublicKey | None = None,
+           checkpoint: dict | None = None) -> VerifyResult:
+    """Walk the whole chain. Stops at the first broken link and reports it.
+
+    pubkey: every row must carry a valid Ed25519 signature. checkpoint: an exported
+    {"seq", "hash", "signature"} line; it must verify under pubkey and still be in the chain.
+    """
+    if checkpoint is not None:
+        if pubkey is None:
+            raise ValueError("checking a checkpoint needs the public key")
+        if not _signature_ok(pubkey, int(checkpoint["seq"]), checkpoint["hash"], checkpoint["signature"]):
+            return VerifyResult(False, 0, 0, GENESIS_PREV_HASH, "checkpoint signature invalid (forged or wrong key)")
     conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        rows = conn.execute(
-            "SELECT seq, ts, event, payload, payload_sha256, prev_hash, hash FROM audit_log ORDER BY seq"
-        )
+        has_sig = "signature" in {r[1] for r in conn.execute("PRAGMA table_info(audit_log)")}
+        rows = conn.execute(_SELECT_SIGNED if has_sig else _SELECT_UNSIGNED)
         expected_seq, prev, n = 1, GENESIS_PREV_HASH, 0
-        for seq, ts, event, payload, digest, prev_hash, h in rows:
+        for seq, ts, event, payload, digest, prev_hash, h, sig in rows:
             def fail(msg: str) -> VerifyResult:
                 return VerifyResult(False, n, expected_seq - 1, prev, f"seq {seq}: {msg}")
 
@@ -138,9 +198,15 @@ def verify(path: str | Path, expected_head: str | None = None) -> VerifyResult:
                 return fail("payload does not match payload_sha256 (payload edited)")
             if entry_hash(prev_hash, seq, ts, event, digest) != h:
                 return fail("entry hash mismatch (ts, event or digest edited)")
+            if pubkey is not None and not _signature_ok(pubkey, seq, h, sig):
+                return fail("missing or invalid Ed25519 signature (rewritten without the key)")
+            if checkpoint is not None and seq == int(checkpoint["seq"]) and h != checkpoint["hash"]:
+                return fail("differs from the signed checkpoint (rewritten)")
             prev, expected_seq, n = h, expected_seq + 1, n + 1
     finally:
         conn.close()
+    if checkpoint is not None and n < int(checkpoint["seq"]):
+        return VerifyResult(False, n, n, prev, f"chain ends at seq {n}, below signed checkpoint seq {checkpoint['seq']} (truncated)")
     if expected_head is not None and expected_head != prev:
         return VerifyResult(False, n, n, prev, "head hash differs from the anchored head (truncated or rewritten)")
     return VerifyResult(True, n, n, prev)

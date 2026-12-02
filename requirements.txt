@@ -11,3 +11,4 @@ dpkt==1.9.8
 fastapi==0.165.0
 uvicorn==0.55.0
 prometheus-client==0.26.0
+cryptography==51.0.0
