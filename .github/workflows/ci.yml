@@ -23,8 +23,8 @@ jobs:
       # The raw dataset is not in the repo, so tests that need it are skipped here.
       # Flow extraction, parity, CLI, model-integrity, audit, mitigation and API tests run
       # on the committed tests/data/sample.pcap and models/.
-      - name: Tests
-        run: pytest -q
+      - name: Tests (incl. 500k spoofed-flow memcap stress test)
+        run: DDOSGUARD_STRESS=1 pytest -q -rs
       - name: Real nftables integration test (kernel sets, CAP_NET_ADMIN via sudo)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq nftables

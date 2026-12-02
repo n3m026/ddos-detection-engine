@@ -26,6 +26,8 @@ services:
       DDOSGUARD_SRC_MAX_PPS: ${DDOSGUARD_SRC_MAX_PPS:-200}
       DDOSGUARD_DST_MAX_PPS: ${DDOSGUARD_DST_MAX_PPS:-2000}
       DDOSGUARD_RATE_WINDOW_S: "10"
+      # Optional Ed25519 audit checkpoints (python scripts/verify_audit_log.py --keygen); empty = unsigned.
+      AUDIT_SIGNING_PRIVATE_KEY: ${AUDIT_SIGNING_PRIVATE_KEY:-}
     volumes:
       - audit-data:/data            # the only writable path besides /tmp
     networks:

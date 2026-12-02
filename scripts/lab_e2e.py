@@ -2,10 +2,12 @@
 
 1. Start api, sensor, prometheus and grafana (with --nftables: real kernel blocking).
 2. udp-flood from the attacker container. Expect an alert with the "ml" layer for :9999.
-3. syn-flood. Expect an alert with the "src_rate" layer for :8000.
+3. syn-flood. Expect an alert with the "syn_rate" layer for :8000 (TCP flag counts from the sensor).
 4. Check /metrics counters moved, Prometheus scraped them, Grafana provisioned the dashboard,
    and verify_audit_log.py inside the api container prints OK.
-5. With --nftables, the attacker's address must be in the kernel set with a timeout.
+5. Always: the api process runs as uid 10001 with an empty effective capability set.
+   With --nftables: the enforcer holds only CAP_NET_ADMIN, and the attacker's address must be
+   in the kernel set with a timeout (read through the enforcer, the only container allowed to)
 
 Writes the observed values to --out (JSON). Exit code 0 only if every check passed.
 Usage: python scripts/lab_e2e.py [--nftables] [--out lab_results.json] [--keep]
@@ -26,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 API = "http://127.0.0.1:8000"
+COMPOSE_ENV: dict[str, str] = {}  # extra variables for docker compose (the generated signing key)
 ATTACKER = "172.28.0.66"
 
 
@@ -41,7 +44,7 @@ def env_value(name: str) -> str:
 def compose(files: list[str], *args: str, check: bool = True) -> subprocess.CompletedProcess:
     argv = ["docker", "compose", *[a for f in files for a in ("-f", f)], *args]
     print("+", " ".join(argv), flush=True)
-    r = subprocess.run(argv, capture_output=True, text=True)  # nosec B603
+    r = subprocess.run(argv, capture_output=True, text=True, env=os.environ | COMPOSE_ENV)  # nosec B603
     if check and r.returncode != 0:
         raise AssertionError(f"{' '.join(argv[2:])} failed (exit {r.returncode}): {r.stderr.strip()[-2000:]}")
     return r
@@ -67,6 +70,12 @@ def wait_for(what: str, fn, timeout: float = 120.0, every: float = 2.0):
             pass
         time.sleep(every)
     raise AssertionError(f"timed out waiting for {what}")
+
+
+def cap_eff(files: list[str], service: str) -> str:
+    """Effective capability mask of the service's PID 1, from /proc/1/status."""
+    status = compose(files, "exec", "-T", service, "cat", "/proc/1/status").stdout
+    return re.search(r"^CapEff:\s*([0-9a-f]+)$", status, re.M).group(1)
 
 
 def check(condition: bool, message: str) -> None:
@@ -99,7 +108,13 @@ def main() -> int:
     key, grafana_pw = env_value("DDOSGUARD_API_KEY"), env_value("GRAFANA_ADMIN_PASSWORD")
     results: dict = {"mode": "nftables" if args.nftables else "dry-run"}
     try:
-        compose(files, "up", "-d", "--build", "--wait", "api", "sensor", "prometheus", "grafana")
+        services = ["api", "sensor", "prometheus", "grafana"] + (["enforcer"] if args.nftables else [])
+        compose(files, "build", "api")
+        keygen = compose(files, "run", "--rm", "--no-deps", "--entrypoint", "python", "api",
+                         "/app/scripts/verify_audit_log.py", "--keygen").stdout
+        COMPOSE_ENV["AUDIT_SIGNING_PRIVATE_KEY"] = re.search(r"AUDIT_SIGNING_PRIVATE_KEY=([0-9a-f]{64})", keygen).group(1)
+        pubkey = re.search(r"--verify-pubkey\): ([0-9a-f]{64})", keygen).group(1)
+        compose(files, "up", "-d", "--build", "--wait", *services)
         wait_for("api health", lambda: http("/health") == {"status": "ok"})
         time.sleep(3)  # let tcpdump start listening
         before = http("/metrics")
@@ -107,14 +122,16 @@ def main() -> int:
         compose(files, "--profile", "attack", "run", "--rm", "attacker", "udp-flood")
         udp = wait_for("UDP flood alert with ml layer", lambda: find_alert(key, "9999", "ml"))
         compose(files, "--profile", "attack", "run", "--rm", "attacker", "syn-flood")
-        syn = wait_for("SYN flood alert with src_rate layer", lambda: find_alert(key, "8000", "src_rate"))
+        syn = wait_for("SYN flood alert with syn_rate layer", lambda: find_alert(key, "8000", "syn_rate"))
         results["udp_flood_alert"] = {k: udp[k] for k in ("layers", "flows", "packets", "max_probability", "families", "reasons")}
         results["syn_flood_alert"] = {k: syn[k] for k in ("layers", "flows", "packets", "max_probability")}
 
         after = http("/metrics")
         names = ["ddosguard_flows_inspected_total", 'ddosguard_detections_total{layer="ml"}',
                  'ddosguard_detections_total{layer="src_rate"}', 'ddosguard_detections_total{layer="dst_rate"}',
-                 "ddosguard_mitigations_active", "ddosguard_audit_head_seq", "ddosguard_inference_seconds_count"]
+                 "ddosguard_mitigations_active", "ddosguard_audit_head_seq", "ddosguard_inference_seconds_count",
+                 'ddosguard_detections_total{layer="syn_rate"}', "ddosguard_shadow_alerts_total",
+                 "ddosguard_circuit_breaker_open"]
         results["metrics_before"] = {n: metric(before, n) for n in names}
         results["metrics_after"] = {n: metric(after, n) for n in names}
         for n in names[:3]:
@@ -134,12 +151,20 @@ def main() -> int:
         results["grafana_dashboards"] = [d["uid"] for d in search]
         check("ddosguard" in results["grafana_dashboards"], "dashboard not provisioned")
 
-        v = compose(files, "exec", "-T", "api", "python", "/app/scripts/verify_audit_log.py", "/data/audit.db", check=False)
+        v = compose(files, "exec", "-T", "api", "python", "/app/scripts/verify_audit_log.py", "/data/audit.db",
+                    "--verify-pubkey", pubkey, check=False)
         results["verify_audit_log"] = v.stdout.strip() or v.stderr.strip()
         check(v.returncode == 0 and v.stdout.startswith("OK"), results["verify_audit_log"])
 
+        results["api_uid"] = compose(files, "exec", "-T", "api", "id", "-u").stdout.strip()
+        results["api_pid1_capeff"] = cap_eff(files, "api")
+        check(results["api_uid"] == "10001", f"api runs as uid {results['api_uid']}, expected 10001")
+        check(int(results["api_pid1_capeff"], 16) == 0, f"api holds capabilities: CapEff {results['api_pid1_capeff']}")
+
         if args.nftables:
-            s = compose(files, "exec", "-T", "api", "nft", "-j", "list", "set", "inet", "ddosguard", "blocklist_v4")
+            results["enforcer_pid1_capeff"] = cap_eff(files, "enforcer")
+            check(int(results["enforcer_pid1_capeff"], 16) == 1 << 12, "enforcer must hold exactly CAP_NET_ADMIN (bit 12)")
+            s = compose(files, "exec", "-T", "enforcer", "nft", "-j", "list", "set", "inet", "ddosguard", "blocklist_v4")
             elems = [e["elem"] if isinstance(e, dict) else {"val": e}
                      for item in json.loads(s.stdout)["nftables"] for e in item.get("set", {}).get("elem", [])]
             results["nft_blocklist_v4"] = elems
