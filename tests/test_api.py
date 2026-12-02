@@ -136,3 +136,16 @@ def test_metrics_count_flows_layers_and_audit_height(client, syn_flood_pcap):
     assert "ddosguard_inference_seconds_count 1.0" in text
     head = client.get("/v1/audit/verify", headers=H).json()["head_seq"]
     assert f"ddosguard_audit_head_seq {float(head)}" in text
+
+
+def test_signing_key_signs_audit_entries_and_bad_key_refuses_startup(tmp_path):
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+    hex_key = key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption()).hex()
+    with make_client(tmp_path, audit_signing_key=hex_key) as c:
+        c.post("/v1/flows", headers=H, json={"flows": [flow_json()]})
+        assert c.app.state.audit.verify(pubkey=key.public_key()).ok
+    with pytest.raises(RuntimeError, match="64 hex"):
+        create_app(Settings(api_key=KEY, audit_db=str(tmp_path / "x.db"), model_dir=str(MODELS), audit_signing_key="zz"))

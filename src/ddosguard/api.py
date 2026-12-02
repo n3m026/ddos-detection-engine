@@ -35,7 +35,7 @@ from fastapi.security import APIKeyHeader
 from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, create_model, model_validator
 
-from ddosguard.audit import AuditLog
+from ddosguard.audit import AuditLog, private_key_from_hex
 from ddosguard.features import BASE_FEATURES
 from ddosguard.flows import flows_from_pcap
 from ddosguard.metrics import Metrics
@@ -53,11 +53,15 @@ MIN_API_KEY_LENGTH = 32
 class Settings:
     api_key: str
     audit_db: str = "audit.db"
+    audit_signing_key: str | None = None  # 64 hex chars (raw Ed25519 private key); never logged
     model_dir: str | None = None
     mitigation_mode: str = "dry-run"
     mitigation_ttl_s: float = 300.0
     protected_cidrs: tuple[str, ...] = ()
     webhook_url: str | None = None
+    enforcer_socket: str | None = None
+    max_blocks_per_minute: int = 20
+    breaker_cooldown_s: float = 300.0
     requests_per_minute: int = 120
     max_body_bytes: int = 20 * 1024 * 1024
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
@@ -68,17 +72,24 @@ class Settings:
         return cls(
             api_key=e.get("DDOSGUARD_API_KEY", ""),
             audit_db=e.get("DDOSGUARD_AUDIT_DB", "audit.db"),
+            audit_signing_key=e.get("AUDIT_SIGNING_PRIVATE_KEY") or None,
             model_dir=e.get("DDOSGUARD_MODEL_DIR"),
             mitigation_mode=e.get("DDOSGUARD_MITIGATION_MODE", "dry-run"),
             mitigation_ttl_s=float(e.get("DDOSGUARD_MITIGATION_TTL_S", "300")),
             protected_cidrs=tuple(c.strip() for c in e.get("DDOSGUARD_PROTECTED_CIDRS", "").split(",") if c.strip()),
             webhook_url=e.get("DDOSGUARD_WEBHOOK_URL"),
+            enforcer_socket=e.get("DDOSGUARD_ENFORCER_SOCKET") or None,
+            max_blocks_per_minute=int(e.get("DDOSGUARD_BREAKER_MAX_BLOCKS_PER_MIN", "20")),
+            breaker_cooldown_s=float(e.get("DDOSGUARD_BREAKER_COOLDOWN_S", "300")),
             requests_per_minute=int(e.get("DDOSGUARD_REQUESTS_PER_MINUTE", "120")),
             pipeline=PipelineConfig(
                 src_max_pps=float(e.get("DDOSGUARD_SRC_MAX_PPS", "1000")),
                 dst_max_pps=float(e.get("DDOSGUARD_DST_MAX_PPS", "5000")),
+                syn_max_pps=float(e.get("DDOSGUARD_SYN_MAX_PPS", "200")),
                 window_s=float(e.get("DDOSGUARD_RATE_WINDOW_S", "10")),
-                ml_block_threshold=float(e.get("DDOSGUARD_ML_BLOCK_THRESHOLD", "0.99")),
+                persistence_windows=int(e.get("DDOSGUARD_ML_PERSISTENCE_WINDOWS", "3")),
+                persistence_window_s=float(e.get("DDOSGUARD_ML_PERSISTENCE_WINDOW_S", "5")),
+                persistence_min_packets=int(e.get("DDOSGUARD_ML_MIN_PACKETS", "100")),
             ),
         )
 
@@ -160,8 +171,15 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
 
     detector = detector or Detector(Path(settings.model_dir) if settings.model_dir else None)
     mitigator = mitigator or Mitigator(settings.mitigation_mode, settings.mitigation_ttl_s,
-                                       settings.protected_cidrs, settings.webhook_url)
-    audit = AuditLog(settings.audit_db)
+                                       settings.protected_cidrs, settings.webhook_url,
+                                       enforcer_socket=settings.enforcer_socket,
+                                       max_blocks_per_minute=settings.max_blocks_per_minute,
+                                       breaker_cooldown_s=settings.breaker_cooldown_s)
+    try:
+        signing_key = private_key_from_hex(settings.audit_signing_key) if settings.audit_signing_key else None
+    except ValueError:
+        raise RuntimeError("AUDIT_SIGNING_PRIVATE_KEY must be 64 hex characters (raw Ed25519 key)") from None
+    audit = AuditLog(settings.audit_db, signing_key)
     pipeline = DetectionPipeline(detector, audit, mitigator, settings.pipeline)
     metrics = Metrics(audit, mitigator)
     limiter = RateLimiter(settings.requests_per_minute)

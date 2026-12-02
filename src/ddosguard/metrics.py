@@ -14,6 +14,7 @@ class Metrics:
         self.flows = Counter("ddosguard_flows_inspected", "Flows scored by the pipeline", registry=r)
         self.detections = Counter("ddosguard_detections", "Flagged flows by detection layer", ["layer"], registry=r)
         self.mitigations = Counter("ddosguard_mitigations", "Mitigation decisions by action", ["action"], registry=r)
+        self.shadow = Counter("ddosguard_shadow_alerts", "Model-only alerts the gate did not act on", registry=r)
         self.expired = Counter("ddosguard_mitigations_expired", "Blocks removed after their TTL", registry=r)
         self.inference = Histogram(
             "ddosguard_inference_seconds", "ONNX inference time per scored batch", registry=r,
@@ -21,13 +22,16 @@ class Metrics:
         )
         Gauge("ddosguard_mitigations_active", "Currently active blocks", registry=r).set_function(
             lambda: len(mitigator.active()))
+        Gauge("ddosguard_circuit_breaker_open", "1 while automated blocking is suspended", registry=r).set_function(
+            lambda: float(mitigator.breaker_open()))
         Gauge("ddosguard_audit_head_seq", "Sequence number of the newest audit entry", registry=r).set_function(
             lambda: audit.head()[0])
-        for layer in ("ml", "src_rate", "dst_rate"):
+        for layer in ("ml", "src_rate", "syn_rate", "dst_rate"):
             self.detections.labels(layer)  # export zero-valued series so dashboards show them before any attack
 
     def record(self, result: dict) -> None:
         self.flows.inc(result["flows"])
+        self.shadow.inc(result.get("shadow_alerts", 0))
         for layer, n in result["layer_counts"].items():
             self.detections.labels(layer).inc(n)
         for m in result["mitigations"]:

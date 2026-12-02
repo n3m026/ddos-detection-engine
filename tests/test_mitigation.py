@@ -100,3 +100,23 @@ def test_bad_configuration_is_rejected():
         Mitigator("webhook", webhook_url="file:///etc/passwd")
     with pytest.raises(ValueError):
         Mitigator("dry-run", ttl_s=0)
+    with pytest.raises(ValueError):
+        Mitigator("dry-run", max_blocks_per_minute=0)
+
+
+def test_circuit_breaker_trips_on_a_block_wave_and_recovers_after_cooldown():
+    m, clock, runner = make("nftables", max_blocks_per_minute=3, breaker_cooldown_s=120)
+    actions = [m.block(f"203.0.113.{i}", "wave").action for i in range(1, 6)]
+    assert actions == ["blocked", "blocked", "blocked", "breaker-open", "breaker-open"]
+    assert m.breaker_open() and len(runner.calls) == 3  # nothing reached nft after the trip
+    clock.t += 119
+    assert m.block("203.0.113.9", "still open").action == "breaker-open"
+    clock.t += 2
+    assert not m.breaker_open() and m.block("203.0.113.9", "recovered").action == "blocked"
+
+
+def test_breaker_counts_only_the_last_minute():
+    m, clock, _ = make("dry-run", max_blocks_per_minute=2)
+    m.block("203.0.113.1", "a")
+    clock.t += 61
+    assert [m.block(f"203.0.113.{i}", "b").action for i in (2, 3)] == ["dry-run", "dry-run"]
