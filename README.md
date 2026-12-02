@@ -14,41 +14,82 @@ the tests, or the CI lab run (`scripts/lab_e2e.py`, uploaded as the `lab-results
 
 ### Model, cross-day (train CIC-DDoS2019 day 01-12, test day 03-11)
 
-From [reports/evaluation.md](reports/evaluation.md): 306,201 training flows and 125,170 test flows,
-36 features, hyperparameters fixed before the test day was used.
+From [reports/evaluation.md](reports/evaluation.md):
+- 306,201 training flows, plus 2 padded copies of each (918,603 rows), and 125,170 test flows.
+- 43 features.
+- Hyperparameters fixed before the test day was used.
 
-| Binary XGBoost, all 03-11 flows | Value |
-|---|---|
-| Precision / Recall / F1 | 0.986 / 0.707 / 0.824 |
-| ROC-AUC / PR-AUC | 0.988 / 0.991 |
-| Benign false-positive rate | 0.017 |
-| **Recall on Portmap, never seen in training** | **0.934** (n = 685) |
-| Without the 5,607 test rows that also occur in training | F1 0.809, Portmap 0.908 |
+| Binary XGBoost, all 03-11 flows | v2.1 | v2.0 |
+|---|---|---|
+| Precision / Recall / F1 | 0.992 / 0.973 / **0.983** | 0.986 / 0.707 / 0.824 |
+| ROC-AUC / PR-AUC | 0.997 / 0.998 | 0.988 / 0.991 |
+| Benign false-positive rate | 0.013 | 0.017 |
+| **Syn recall** (533 training flows vs 48,840 test flows) | **0.957** | 0.53 |
+| **Recall on Portmap, never seen in training** (n = 685) | **0.964** | 0.934 |
+| Without the 5,607 test rows that also occur in training | F1 0.981, Portmap 0.949 | F1 0.809, Portmap 0.908 |
+| Recall loss at +100 B padding per forward packet | **9.7%** (0.973 → 0.878) | 39.6% |
 
-- **Weakness: Syn floods.** Binary recall is 0.53 and family F1 is 0.00. Day 01-12 has only 533 Syn
-  flows to train on, against 48,840 on 03-11. This is the main reason recall is 0.71. The
-  deterministic rate rule covers it (see the live lab).
-- **Family classifier.** Macro F1 over the 6 shared attack families is 0.579: LDAP 0.92, MSSQL 0.92,
-  UDP 0.96, NetBIOS 0.66, Syn 0.00, UDPLag 0.01 (55 test flows).
-- **Baselines.** Random forest F1 0.709 and logistic regression F1 0.621 (scaled inside a `Pipeline`).
+**What changed.** [reports/ablation.md](reports/ablation.md) separates the two changes:
+
+| Config | F1 | Syn recall | Recall loss at +100 B |
+|---|---|---|---|
+| New scale-free features alone | 0.941 | 0.835 | 52.8% (worse) |
+| Padding augmentation alone | 0.974 | 0.934 | 3.8% |
+| Both, deployed (2 padded copies) | 0.983 | 0.957 | 9.7% |
+
+The scale-free features divide by mean packet size, and padding shifts that mean. That is why they add
+padding sensitivity, and why augmentation does most of the work.
+
+- **Family classifier.** Still weak: macro F1 over the 6 shared families is 0.608. LDAP 0.90, MSSQL 0.83,
+  UDP 0.96, Syn 0.58, NetBIOS 0.37, UDPLag 0.001 (55 test flows). Treat the family as a hint.
+- **Baselines.** Random forest F1 0.980; logistic regression F1 0.614 (scaled inside a `Pipeline`).
 
 ### Evasion ([reports/evasion.md](reports/evasion.md), 78,743 real attack flows, feature-space simulation)
 
 | Transform | Recall (all attacks) | Most affected |
 |---|---|---|
-| none | 0.707 | — |
-| +100 B payload per forward packet | 0.427 | Syn 0.53 → 0.08 |
-| 1000× slower (low-and-slow) | 0.466 | Portmap 0.93 → 0.28, NetBIOS 1.00 → 0.40 |
+| none | 0.973 | — |
+| +100 B payload | 0.878 | Syn 0.96 → 0.81 |
+| +500 B payload (beyond the 0–256 B augmentation range) | 0.380 | Syn 0.003 |
+| 1000× slower (low-and-slow) | 0.687 | Portmap 0.27, NetBIOS 0.38, UDPLag 0.27 |
 
-Padding does not change the packet rate, so the packet-counting rule is unaffected. Low-and-slow traffic
-below the rule's limit evades both layers. The limit then caps what each source can send.
+Padding does not change the packet rate, so the packet-counting rules are unaffected. Low-and-slow traffic
+below the rule limits evades both layers; the limits then cap what each source can send.
+
+### False-positive safety ([reports/benign_replay.md](reports/benign_replay.md))
+
+All **97,831 real benign flows** (both capture days) were replayed through the gated pipeline. The dataset
+has no addresses or timestamps, so they were assigned deterministically.
+
+| Sources | Model-positive flows | Shadow alerts | **Automated blocks (v2.1 gate)** | Blocks the v2.0 policy would have made |
+|---:|---:|---:|---:|---:|
+| 2,000 | 623 | 618 | **0** | 109 |
+| 50 | 623 | 370 | **0** | 46 |
+
+The replay also found two real bugs in the deterministic rule. Fixing them is what made the 0 possible:
+- **Long flows booked as bursts.** `src_rate` booked a long flow's whole packet count at its last
+  timestamp.
+- **Answered traffic counted as flood.** It counted ACKed bulk transfers: a legitimate host moved 52,144
+  packets at 11,418 pps.
+
+`src_rate` now counts only the in-window share of one-way traffic.
 
 ### Inference ([reports/benchmark.md](reports/benchmark.md), one laptop, real flows)
 
-- **ONNX Runtime, single flow, 1 thread:** p50 **0.041 ms**, p95 0.076 ms, p99 0.142 ms. Native XGBoost
-  on the same task: p50 0.90 ms.
-- **Throughput:** 124k flows/s on 1 thread (batch 8192), about 197k flows/s on all threads.
-- **One SHAP explanation (top 5 features):** p50 3.5 ms.
+- **ONNX Runtime, single flow, 1 thread:** p50 **0.018 ms**, p95 0.020 ms, p99 0.025 ms (v2.0 run on the same
+  laptop: p50 0.041 ms). Laptop timings vary between runs.
+- **Native XGBoost on the same task:** p50 1.15 ms.
+- **One SHAP explanation (top 5):** p50 6.0 ms.
+
+### Bounded flow table ([tests/test_flow_memcap.py](tests/test_flow_memcap.py))
+
+500,000 spoofed single-packet SYN flows with a 10,000-flow cap:
+- table peak **9,000** flows;
+- **492,000** emergency evictions;
+- Python heap peak **12.7 MB**;
+- every flow still emitted to the rate rules.
+
+CI also bounds the process's peak RSS on Linux.
 
 ### Live Docker lab (GitHub Actions, `container-and-lab` job)
 
@@ -56,26 +97,28 @@ below the rule's limit evades both layers. The limit then caps what each source 
 
 | | Dry-run mode | nftables mode (real kernel blocking) |
 |---|---|---|
-| UDP flood (3,000 × 1024 B, about 5,000 pps) | caught by `ml`, p = 1.0; top SHAP reason: `Packet Length Min = 1024` | same |
-| SYN flood (5,000 SYNs, about 5,000 pps) | caught by `ml` + `src_rate` | caught by `src_rate` only: the source was already blocked, the flows were SYN-only, and the model's max was **p = 0.0042** |
+| UDP flood (3,000 × 1024 B, about 5,000 pps) | `ml` (p = 1.0) + `src_rate` | same |
+| SYN flood (5,000 SYNs, about 5,000 pps) | `src_rate` + `syn_rate` (+ `ml`) | `src_rate` + `syn_rate`; the model's max was **p = 0.011** |
 | Attacker 172.28.0.66 | `dry-run` decision logged | **in `nft` set `blocklist_v4` with timeout 120 s** |
-| API's own address 172.28.0.10 | the model flagged the API's reply traffic (p ≈ 0.996); the block was **`refused-protected`** | same |
-| Audit chain | `verify_audit_log.py` → `OK: 6 entries` | `OK: 6 entries` |
-| Prometheus / Grafana | `flows_inspected` scraped equal to the API counter (5,002); dashboard `ddosguard` provisioned with no manual setup | same |
+| API process | uid **10001**, effective capabilities **none** | uid **10001**, capabilities **none**; the enforcer holds only `NET_ADMIN` |
+| Audit chain | `OK: 4 entries`, all Ed25519 signatures valid | same |
+| Prometheus / Grafana | `flows_inspected` scraped equal to the API counter (4,782); dashboard provisioned | same (5,002) |
 
-Source: CI run 46471006496 on `main`. Earlier runs gave the same verdicts with small differences: the 5 s
-capture windows can split a flood flow, so which layer gets credited for a batch depends on which flows
-share it.
+Source: CI run 46893236951. The live numbers vary a little from run to run,
+because the 5 s capture windows can split a flood flow.
 
 ### Security checks in CI
 
-- pytest: 93 tests pass in CI. 3 more need the raw dataset and run locally, for 96 in total.
-- 6 **real nftables kernel tests** (`sudo`, `CAP_NET_ADMIN`): ruleset, element insertion, kernel TTL
-  expiry, cleanup, and protected CIDRs refused before `nft` runs.
+- pytest: **131 pass** in CI, including the 500k-flow memcap stress test (`DDOSGUARD_STRESS=1`, peak RSS
+  bounded below 512 MB). 3 more need the raw dataset and run locally.
+- **7 real nftables kernel tests** (`sudo`, `CAP_NET_ADMIN`).
+  They cover the ruleset, kernel TTL expiry, cleanup, protected CIDRs being refused, and the full
+  API → enforcer socket → `nft` path.
+- Report gates (`tests/test_reports.py`): padding degradation < 10%, Syn recall ≥ 0.90, 0 benign-replay
+  blocks, model and report on the same feature set.
 - Bandit (`src`, `scripts`, `deploy`): no findings.
-- Trivy (`HIGH,CRITICAL`, fixable): **0** in the API image, the sensor image and the repository.
-- Byte-identical regeneration of the test pcap, and a `detect-pcap` smoke run.
-- Actions are pinned by commit SHA, with `permissions: contents: read`.
+- Trivy (`HIGH,CRITICAL`, fixable): 0 in the API image, the sensor image and the repository.
+- Actions pinned by commit SHA, with `permissions: contents: read`.
 
 ## Quick start: live lab
 
@@ -91,8 +134,10 @@ docker compose --profile attack run --rm attacker syn-flood
 - Grafana: http://127.0.0.1:3000 (dashboard "ddosguard live lab")
 - Prometheus: http://127.0.0.1:9090
 - API: http://127.0.0.1:8000 (`/health`, `/metrics`, `/v1/*` with `X-API-Key`)
-- Real blocking (adds only `CAP_NET_ADMIN` to the api service):
+- Real blocking (the api stays uid 10001 with no capabilities; a separate `enforcer` holds only `NET_ADMIN`):
   `docker compose -f docker-compose.yml -f docker-compose.nftables.yml up -d`
+- Signed audit log: put `AUDIT_SIGNING_PRIVATE_KEY` from `python scripts/verify_audit_log.py --keygen` in `.env`.
+  Then verify with `verify_audit_log.py /data/audit.db --verify-pubkey <hex> [--checkpoint '<json line from the api log>']`.
 - Full automated check: `python3 scripts/lab_e2e.py [--nftables]`
 
 ## Quick start: local Python (Windows PowerShell)
@@ -108,30 +153,43 @@ To reproduce the reports you need the dataset (not in the repository; checked wi
 
 ```powershell
 python -m ddosguard.data fetch --from-dir C:\path\to\cicddos2019-parquet   # or: --kaggle
-python scripts\data_report.py; python scripts\train.py; python scripts\benchmark.py; python scripts\evasion.py
+python scripts\data_report.py; python scripts\train.py; python scripts\ablation.py
+python scripts\benchmark.py; python scripts\evasion.py; python scripts\benign_replay.py
 ```
 
 ## How it works (short)
 
 - **Data.** The dhoogla CIC-DDoS2019 parquet release. Its `*-training` files are capture day 03-11 and its
   `*-testing` files are day 01-12; the loader checks this from the labels.
-- **Features.** 36 features that the dpkt extractor ([flows.py](src/ddosguard/flows.py)) recomputes from
-  packets with CICFlowMeter's definitions, in µs. A parity test checks them against an independent
-  scapy reference. NFStream was rejected because its timestamps are whole milliseconds.
+- **Features.** 43 features (32 CIC columns, 4 rates, 7 scale-free shape features) that the dpkt
+  extractor ([flows.py](src/ddosguard/flows.py)) recomputes from packets with CICFlowMeter's definitions,
+  in µs. A parity test checks them against an independent scapy reference. NFStream was rejected because
+  its timestamps are whole milliseconds.
+- **TCP flags.** The extractor counts SYN-only, SYN-ACK, ACK and RST packets. These feed the deterministic
+  `syn_rate` rule, not the model: CIC's flag columns are broken, so the model could never learn them.
 - **Model artifacts.** No pickle: XGBoost JSON + ONNX, both SHA-256-verified before loading.
-- **Policy.** A source is blocked when it exceeds the packet-rate limit, or when the model is at least 99%
-  sure. Weaker model hits and destination-rate hits only raise alerts. Loopback, link-local, the host's
-  own addresses and configured CIDRs are never blocked.
-- **Audit.** SQLite WAL with `BEGIN IMMEDIATE`, and a SHA-256 chain over every entry.
+- **Policy (`MitigationGate`).** A source is blocked when `src_rate` (one-way packets) or `syn_rate`
+  corroborates, or when the model flags it in 3 consecutive 5 s windows with at least 100 packets. Any
+  other model hit is a `shadow_alert`, which is audited but never acted on.
+- **Safety limits.** A circuit breaker switches blocking to alert-only after 20 new blocks per minute.
+  Loopback, link-local, the host's own addresses and configured CIDRs are never blocked; this is checked
+  in the API and again in the enforcer.
+- **Audit.** SQLite WAL with `BEGIN IMMEDIATE`, a SHA-256 chain over every entry, and optional Ed25519
+  signatures with exported checkpoints.
 
 ## Limitations
 
-- The model misses Syn floods across capture days. Spoofed-source SYN floods only produce alerts.
-- Low-and-slow traffic below the rate limit evades both layers.
-- Truncating or rewriting the audit log is only detectable against an externally stored head hash
-  (`--expect-head`).
-- The request rate limiter and rule state are per process.
-- nftables mode runs the API as root inside the container, with only `NET_ADMIN`.
+- Padding beyond the 0–256 B augmentation range still hurts: +500 B drops recall to 0.38.
+- Low-and-slow traffic below the rate limits evades both layers.
+- Spoofed-source SYN floods have no loud single source and only produce alerts.
+- `src_rate` ignores answered traffic, so an application-layer flood that completes handshakes is left to
+  the model and `syn_rate`. The one-way cut-off (0.1) rests on only 22 heavy benign flows.
+- With signing on, truncation after the last exported checkpoint is undetectable. The private key sits in
+  the API process.
+- The enforcer runs as root inside its own container (`NET_ADMIN` only): Docker has no ambient
+  capabilities for non-root users.
+- The request rate limiter, rule state and flow table are per process. The flow-table cap is an entry
+  count, not a byte-accurate memcap.
 - CICFlowMeter's TCP FIN/RST flow termination is not replicated.
 - `tests/data/sample.pcap` is a synthetic test fixture, not evidence of accuracy.
 
