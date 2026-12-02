@@ -78,3 +78,23 @@ def test_protected_addresses_are_refused_before_nft_runs(table, ip):
     m = Mitigator("nftables", ttl_s=60, nft_table=TABLE, protected_cidrs=("10.20.30.1/32",))
     assert m.block(ip, "spoofed").action == "refused-protected"
     assert set_elements() == {} and set_elements("blocklist_v6") == {}
+
+
+def test_uncapable_api_blocks_through_the_enforcer_socket(table, tmp_path):
+    """The API side (Mitigator with enforcer_socket) never runs nft; the enforcer does, and re-validates."""
+    import threading
+
+    from ddosguard.enforcer import serve
+    from ddosguard.mitigation import protected_networks
+
+    sock = str(tmp_path / "enforcer.sock")
+    threading.Thread(target=serve, args=(sock, protected_networks(("10.20.30.1/32",)), TABLE), daemon=True).start()
+    for _ in range(50):
+        if os.path.exists(sock):
+            break
+        time.sleep(0.1)
+    m = Mitigator("nftables", ttl_s=60, enforcer_socket=sock, runner=None)  # runner=None: any direct nft call would crash
+    assert m.block("198.51.100.9", "ci").action == "blocked"
+    assert "198.51.100.9" in set_elements()
+    m._active = {ip: 0.0 for ip in m._active}
+    assert m.expire() == ["198.51.100.9"] and "198.51.100.9" not in set_elements()

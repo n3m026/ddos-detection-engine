@@ -1,11 +1,43 @@
-# Opt-in real enforcement. Adds ONLY CAP_NET_ADMIN to the api service (never privileged).
-# nft needs the capability in its effective set, and Docker gives no ambient capabilities to
-# non-root users, so this override runs the api process as root inside the container. It
-# keeps cap_drop ALL + NET_ADMIN, read_only and no-new-privileges. Blocks apply to the api
-# container's own network namespace, which is the protected service in this lab.
+# Opt-in real enforcement:  docker compose -f docker-compose.yml -f docker-compose.nftables.yml up -d
+#
+# The api service stays exactly as hardened as in the default stack: uid 10001, cap_drop ALL with
+# NO capabilities added, read_only, no-new-privileges. Docker gives no ambient capabilities to
+# non-root users and no-new-privileges strips file capabilities, so a uid-10001 process cannot
+# run nft itself. Instead it sends validated block/unblock requests to `enforcer`, a ~100-line
+# helper (ddosguard.enforcer) that is the only process holding CAP_NET_ADMIN. The enforcer runs
+# as root inside its own container (cap_drop ALL + NET_ADMIN only, read_only, no-new-privileges),
+# shares the api's network namespace so its rules protect the api, and re-validates every request.
 services:
   api:
-    user: "0:0"
-    cap_add: [NET_ADMIN]
     environment:
       DDOSGUARD_MITIGATION_MODE: nftables
+      DDOSGUARD_ENFORCER_SOCKET: /run/ddosguard/enforcer.sock
+    volumes:
+      - enforcer-socket:/run/ddosguard
+
+  enforcer:
+    image: ddosguard-api:local
+    entrypoint: ["python", "-m", "ddosguard.enforcer"]
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    network_mode: "service:api"
+    environment:
+      DDOSGUARD_ENFORCER_SOCKET: /run/ddosguard/enforcer.sock
+      DDOSGUARD_PROTECTED_CIDRS: 172.28.0.1/32,172.28.0.10/32
+    volumes:
+      - enforcer-socket:/run/ddosguard
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys; sys.exit(0 if os.path.exists('/run/ddosguard/enforcer.sock') else 1)"]
+      interval: 5s
+      retries: 10
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  enforcer-socket:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "mode=0770,uid=0,gid=0"}

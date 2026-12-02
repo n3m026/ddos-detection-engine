@@ -16,7 +16,8 @@ from ddosguard.mitigation import nft_setup_argv
 
 def main() -> None:
     os.umask(0o007)  # audit DB files group-writable (group 0 in the image), never world-readable
-    if os.environ.get("DDOSGUARD_MITIGATION_MODE") == "nftables":
+    # With an enforcer socket the API holds no capabilities; the enforcer owns the ruleset.
+    if os.environ.get("DDOSGUARD_MITIGATION_MODE") == "nftables" and not os.environ.get("DDOSGUARD_ENFORCER_SOCKET"):
         for argv in nft_setup_argv():
             subprocess.run(argv, check=True, shell=False)  # nosec B603
     uvicorn.run(
